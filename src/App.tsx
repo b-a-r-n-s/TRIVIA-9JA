@@ -709,7 +709,10 @@ function App() {
   const [coins, setCoins] = useState(500)
   const [sound, setSound] = useState(true)
   const [selectedAvatar, setSelectedAvatar] = useState(() => localStorage.getItem('trivia9ja.avatar') || 'eagle')
-  const [profileAvatarUrl, setProfileAvatarUrl] = useState<string | null>(() => localStorage.getItem('trivia9ja.avatarUrl'))
+  const [profileAvatarUrl, setProfileAvatarUrl] = useState<string | null>(() => {
+    const saved = localStorage.getItem('trivia9ja.avatarUrl')
+    return saved?.startsWith('blob:') ? null : saved
+  })
   const [profileAvatarFile, setProfileAvatarFile] = useState<File | null>(null)
   const [displayName, setDisplayName] = useState(() => localStorage.getItem('trivia9ja.displayName') || 'NaijaGenius_01')
   const [profileAge, setProfileAge] = useState<number | null>(null)
