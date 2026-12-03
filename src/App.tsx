@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { supabase } from './lib/supabase'
-import { ensurePlayerSession, getPlayerProgress, getNextQuestions, submitAnswer, useHint, finishSoloLevel, startCommunityAttempt, finishCommunityAttempt, unlockSoloRetry, SOLO_RETRY_COST, isGuestUser, createAccountFromGuest, verifyGuestAccount, resendGuestVerification, signInPlayer, requestPasswordReset, getPlayerProfile, savePlayerProfile, uploadPlayerAvatar } from './lib/game'
+import FriendChallenge from './FriendChallenge'
+import { ensurePlayerSession, getPlayerProgress, getNextQuestions, submitAnswer, useHint, finishSoloLevel, startCommunityAttempt, finishCommunityAttempt, unlockSoloRetry, SOLO_RETRY_COST, isGuestUser, createAccountFromGuest, verifyGuestAccount, resendGuestVerification, signInPlayer, requestPasswordReset, getPlayerProfile, savePlayerProfile, uploadPlayerAvatar, getCommunityLeaderboard, type CommunityLeaderboardEntry } from './lib/game'
 
 type Language = 'English' | 'Hausa' | 'Yorùbá' | 'Igbo'
 type Modal = 'menu' | 'profile' | 'edit-profile' | 'avatar-picker' | 'leaderboard' | 'topup' | 'friend-mode' | 'auth' | null
@@ -12,11 +13,6 @@ const languages: Language[] = ['English', 'Hausa', 'Yorùbá', 'Igbo']
 const avatars = [
   ['eagle', '🦅', 'Naija Eagle'], ['lion', '🦁', 'African Lion'], ['crown', '👑', 'Oba Crown'], ['fire', '🔥', 'Trivia Flame'],
   ['star', '⭐', 'Golden Star'], ['drum', '🪘', 'Talking Drum'], ['mask', '🎭', 'Cultural Mask'], ['gem', '💎', 'Naija Gem'],
-]
-
-const rankings = [
-  ['Chidi_Lagos', '👑', 'Lagos', '18,450 pts'], ['Amina_Abuja', '🦅', 'FCT Abuja', '16,920 pts'],
-  ['Tunde_Vibes', '⚡', 'Oyo', '14,100 pts'], ['Emeka_PH', '🔥', 'Rivers', '12,850 pts'], ['Zainab_Kano', '✨', 'Kano', '11,200 pts'],
 ]
 
 function Icon({ name }: { name: string }) {
@@ -87,19 +83,20 @@ function LanguageSelectScreen({
       <div className="language-select-heading">
         <div className="result-kicker">{mode === 'solo' ? 'SOLO MODE' : 'COMMUNITY CHALLENGE'}</div>
         <h1>Choose your language.</h1>
-        <p>Your questions will stay in this language for the entire game.</p>
+        <p>Your questions will stay in this language for the entire game. More languages are being reviewed.</p>
       </div>
 
       <div className="play-language-grid">
         {languages.map(lang => (
           <button
             key={lang}
+            disabled={lang !== 'English'}
             className={'play-language-card ' + (selectedLanguage === lang ? 'selected' : '')}
             onClick={() => setSelectedLanguage(lang)}
             aria-pressed={selectedLanguage === lang}
           >
             <span className="play-language-mark">{languageCodes[lang].toUpperCase()}</span>
-            <span><b>{lang}</b><small>Play in {lang}</small></span>
+            <span><b>{lang}</b><small>{lang === 'English' ? 'Play in English' : 'Content in review'}</small></span>
             <i>{selectedLanguage === lang ? '✓' : '→'}</i>
           </button>
         ))}
@@ -264,6 +261,39 @@ function AuthScreen({
     </div>
   </div>
 }
+function LeaderboardContent() {
+  const [entries, setEntries] = useState<CommunityLeaderboardEntry[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    ;(async () => {
+      try {
+        const data = await getCommunityLeaderboard('en')
+        if (!cancelled) setEntries(data.entries)
+      } catch (e) {
+        if (!cancelled) setError(e instanceof Error ? e.message : 'Could not load the leaderboard.')
+      } finally {
+        if (!cancelled) setLoading(false)
+      }
+    })()
+    return () => { cancelled = true }
+  }, [])
+
+  if (loading) return <p className="result-copy">Loading community scores…</p>
+  if (error) return <p className="result-copy" role="alert">{error}</p>
+  if (!entries.length) return <p className="result-copy">No community scores yet. Complete a Community Challenge to claim the first rank.</p>
+  return <div className="rank-list">{entries.map((entry, index) =>
+    <div className="rank-row" key={entry.user_id}>
+      <b>#{entry.rank ?? index + 1}</b>
+      <span aria-hidden="true">★</span>
+      <div><strong>{entry.display_name || entry.username || 'Player'}</strong><small>English community</small></div>
+      <em>{entry.score} pts</em>
+    </div>
+  )}</div>
+}
+
 function SoloLevelSelectScreen({
   isDark,
   onClose,
@@ -761,6 +791,10 @@ function App() {
     />
   }
 
+  if (modal === 'friend-mode') {
+    return <FriendChallenge isDark={isDark} onClose={goBack} onCoinsChange={setCoins} />
+  }
+
   if (modal === 'auth') {
     return <AuthScreen
       isDark={isDark}
@@ -819,7 +853,7 @@ function App() {
         <header className="topbar">
           <button className="icon-button" onClick={() => navigate('menu')}><Icon name="menu" /></button>
           <div className="coin-display"><i className="coin-emoji" aria-label="coin" /><b>{coins}</b></div>
-          <button className="topup btn-shine" onClick={() => navigate('topup')}><Icon name="zap" /> TOP UP</button>
+          <button className="topup btn-shine" onClick={() => navigate('topup')}><Icon name="zap" /> COINS</button>
           <button className="icon-button amber" onClick={() => setTheme(isDark ? 'light' : 'dark')}><Icon name={isDark ? 'sun' : 'moon'} /></button>
           <button className="avatar-button" onClick={() => navigate('profile')}>{profileAvatarUrl && !profileAvatarUrl.startsWith('emoji:') ? <img src={profileAvatarUrl} alt="" /> : selectedAvatarEmoji}</button>
         </header>
@@ -845,7 +879,7 @@ function App() {
           <div className="mode-body"><div className="mode-icon friend-icon"><Icon name="users" /></div><div className="mode-copy"><h2>Challenge someone you know.</h2><p>Create a private match or join one with a code.</p></div></div>
           <span className="action-button friend-action btn-shine">PLAY WITH A FRIEND <Icon name="arrow" /></span>
         </button>
-        <button className="leaderboard-strip" onClick={() => navigate('leaderboard')}><span className="leader-icon"><Icon name="chart" /></span><span><b>LEADERBOARD</b><small>• Rank #NaijaGenius_01</small></span><Icon name="arrow" /></button>
+        <button className="leaderboard-strip" onClick={() => navigate('leaderboard')}><span className="leader-icon"><Icon name="chart" /></span><span><b>LEADERBOARD</b><small>• Live community scores</small></span><Icon name="arrow" /></button>
       </section>
     </div>
 
@@ -853,7 +887,7 @@ function App() {
       <button className="dialog-action" onClick={() => navigate('edit-profile')}><span><Icon name="edit" /> Edit Profile (DP & Name)</span><Icon name="arrow" /></button>
       <button className="dialog-action" onClick={() => setSound(v => !v)}><span><Icon name="volume" /> Sound FX</span><b className={sound ? 'good' : 'bad'}>{sound ? 'ON' : 'OFF'}</b></button>
       <button className="dialog-action" onClick={() => navigate('leaderboard')}><span><Icon name="trophy" /> National Leaderboard</span><Icon name="arrow" /></button>
-      <button className="dialog-action" onClick={() => navigate('topup')}><span><Icon name="zap" /> Top Up Coins</span><Icon name="arrow" /></button>
+      <button className="dialog-action" onClick={() => navigate('topup')}><span><Icon name="zap" /> Coins & Rewards</span><Icon name="arrow" /></button>
     </Overlay>}
 
     {modal === 'profile' && <Overlay title="" onClose={goBack}>
@@ -908,22 +942,12 @@ function App() {
       <div className="avatar-picker-grid">{avatars.map(([id, emoji, name]) => <button key={id} className={'avatar-picker-card ' + (selectedAvatar === id && profileAvatarUrl?.startsWith('emoji:') ? 'active' : '')} onClick={() => { setSelectedAvatar(id); setProfileAvatarUrl('emoji:' + id); setProfileAvatarFile(null); goBack() }}><span>{emoji}</span><small>{name}</small></button>)}</div>
     </Overlay>}
 
-    {modal === 'leaderboard' && <Overlay title="Naija National Rankings" onClose={goBack}>
-      <div className="rank-list">{rankings.map(([name, avatar, state, score], i) => <div className="rank-row" key={name}><b>#{i + 1}</b><span>{avatar}</span><div><strong>{name}</strong><small>{state}</small></div><em>{score}</em></div>)}</div>
+    {modal === 'leaderboard' && <Overlay title="Community Rankings" onClose={goBack}>
+      <LeaderboardContent />
     </Overlay>}
 
-    {modal === 'friend-mode' && <Overlay title="Play With a Friend" onClose={goBack}>
-      <div className="friend-coming">
-        <div className="friend-coming-icon"><Icon name="users" /></div>
-        <div className="result-kicker">PRIVATE CHALLENGE</div>
-        <h3>Challenge a friend.</h3>
-        <p>Create or join a private trivia match. The friend-game flow is the next mode to wire into the existing challenge backend.</p>
-        <button className="save-profile btn-shine" onClick={goBack}>BACK TO ARENA</button>
-      </div>
-    </Overlay>}
-
-    {modal === 'topup' && <Overlay title="Top Up Coins" onClose={goBack}>
-      <div className="topup-list">{[[200,'₦500'],[500,'₦1,200'],[1200,'₦2,500']].map(([coins, price]) => <button className="topup-pack" key={coins}><b>{coins} COINS</b><span>BUY {price}</span></button>)}</div>
+    {modal === 'topup' && <Overlay title="Coins & Rewards" onClose={goBack}>
+      <p className="result-copy">Your current balance is {coins} coins. Earn more by answering questions and winning matches. Coin purchases are not available yet.</p>
     </Overlay>}
   </main>
 }
