@@ -395,18 +395,22 @@ function PresentationScreen({
   const [coins, setCoins] = useState(initialCoins)
   const [secondsLeft, setSecondsLeft] = useState(isCommunity ? 180 : 120)
   const [finished, setFinished] = useState(false)
+  const [timedOut, setTimedOut] = useState(false)
   const [showSavePrompt, setShowSavePrompt] = useState(false)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [retryBusy, setRetryBusy] = useState(false)
+  const coinsRef = useRef(initialCoins)
+  const deadlineRef = useRef<number | null>(null)
+  const finishingRef = useRef(false)
+  const nextTimerRetry = useRef(0)
 
   const updateCoins = (value: number | ((current: number) => number)) => {
-    setCoins(current => {
-      const next = typeof value === 'function' ? value(current) : value
-      onCoinsChange(next)
-      return next
-    })
+    const next = typeof value === 'function' ? value(coinsRef.current) : value
+    coinsRef.current = next
+    setCoins(next)
+    onCoinsChange(next)
   }
 
   useEffect(() => {
@@ -416,10 +420,13 @@ function PresentationScreen({
       setError(null)
       try {
         const session = await ensurePlayerSession()
-        const attemptPromise = isCommunity ? startCommunityAttempt(languageCodes[language]) : Promise.resolve(null)
-        const questionsPromise = getNextQuestions(mode, languageCodes[language], level, 10)
-        const progressPromise = isCommunity ? getPlayerProgress() : Promise.resolve(null)
-        const [attempt, result, progress] = await Promise.all([attemptPromise, questionsPromise, progressPromise])
+        // Never charge a Community entry fee before checking that a full round exists.
+        const result = await getNextQuestions(mode, languageCodes[language], level, 10)
+        if (result.questions.length !== 10) {
+          throw new Error('Not enough new questions remaining for this round')
+        }
+        const attempt = isCommunity ? await startCommunityAttempt(languageCodes[language]) : null
+        const progress = attempt ? null : await getPlayerProgress()
 
         if (cancelled) return
         if (attempt) {
@@ -429,6 +436,11 @@ function PresentationScreen({
           updateCoins(progress?.coins ?? initialCoins)
           setRoundCoinsEarned(0)
         }
+        deadlineRef.current = attempt
+          ? Date.parse(attempt.attempt.expires_at)
+          : Date.now() + 120000
+        setSecondsLeft(Math.max(0, Math.ceil((deadlineRef.current - Date.now()) / 1000)))
+        setTimedOut(false)
 
         setQuestions(result.questions.map((q: any) => ({
           id: q.id,
@@ -448,25 +460,43 @@ function PresentationScreen({
   }, [language, mode, level])
 
   useEffect(() => {
-    if (finished || loading || !!error) return
-    const timer = window.setInterval(() => {
-      setSecondsLeft(seconds => {
-        if (seconds <= 1) {
-          window.clearInterval(timer)
-          setFinished(true)
-          return 0
-        }
-        return seconds - 1
-      })
-    }, 1000)
-    return () => window.clearInterval(timer)
-  }, [finished, loading, error])
+    if (finished || loading || questions.length === 0 || deadlineRef.current === null) return
+    let cancelled = false
+    const tick = () => {
+      const seconds = Math.max(0, Math.ceil((deadlineRef.current! - Date.now()) / 1000))
+      setSecondsLeft(seconds)
+      if (seconds > 0 || finishingRef.current || Date.now() < nextTimerRetry.current) return
+      finishingRef.current = true
+      setTimedOut(true)
+      if (isCommunity && attemptId) {
+        void finishCommunityAttempt(attemptId)
+          .then(completion => {
+            if (!cancelled) {
+              setScore(completion.score)
+              setFinished(true)
+            }
+          })
+          .catch(e => {
+            if (!cancelled) {
+              setError(e instanceof Error ? e.message : 'Could not finish this attempt.')
+              nextTimerRetry.current = Date.now() + 2000
+            }
+          })
+          .finally(() => { finishingRef.current = false })
+      } else {
+        setFinished(true)
+      }
+    }
+    tick()
+    const timer = window.setInterval(tick, 250)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [finished, loading, questions.length, isCommunity, attemptId])
 
   const question = questions[questionIndex]
   const answered = selectedAnswer !== null
 
   const chooseAnswer = async (index: number) => {
-    if (!question || answered || eliminated.includes(index) || busy) return
+    if (!question || answered || eliminated.includes(index) || busy || secondsLeft <= 0 || finished) return
     const answer = question.options[index]
     setSelectedAnswer(answer)
     setAnswerResult(null)
@@ -493,14 +523,20 @@ function PresentationScreen({
 
       await new Promise(resolve => window.setTimeout(resolve, 450))
       if (!isCommunity && questionIndex === questions.length - 1) {
+        finishingRef.current = true
         const completion = await finishSoloLevel(languageCodes[language], level as number)
         setScore(completion.score)
+        setTimedOut(false)
         setFinished(true)
-        if (level === 1 && await isGuestUser()) setShowSavePrompt(true)
+        if (level === 1) {
+          try { if (await isGuestUser()) setShowSavePrompt(true) } catch {}
+        }
       } else if (isCommunity && questionIndex === questions.length - 1) {
         if (!attemptId) throw new Error('Community attempt is missing.')
+        finishingRef.current = true
         const completion = await finishCommunityAttempt(attemptId)
         setScore(completion.score)
+        setTimedOut(false)
         setFinished(true)
       } else {
         setQuestionIndex(value => value + 1)
@@ -515,6 +551,7 @@ function PresentationScreen({
       setAnswerResult(null)
       setError(e instanceof Error ? e.message : 'Answer could not be submitted.')
     } finally {
+      finishingRef.current = false
       setBusy(false)
     }
   }
@@ -541,7 +578,9 @@ function PresentationScreen({
       setClue(null)
       setScore(0)
       setRoundCoinsEarned(0)
+      deadlineRef.current = Date.now() + 120000
       setSecondsLeft(120)
+      setTimedOut(false)
       setFinished(false)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not unlock the retry.')
@@ -552,7 +591,7 @@ function PresentationScreen({
   }
 
   const useEliminate = async () => {
-    if (!question || answered || eliminated.length >= 2 || busy) return
+    if (!question || answered || eliminated.length >= 2 || busy || secondsLeft <= 0) return
     setBusy(true)
     try {
       const result = await useHint({
@@ -572,7 +611,7 @@ function PresentationScreen({
   }
 
   const useClue = async () => {
-    if (!question || answered || hintUsed || busy) return
+    if (!question || answered || hintUsed || busy || secondsLeft <= 0) return
     setBusy(true)
     try {
       const result = await useHint({
@@ -603,6 +642,7 @@ function PresentationScreen({
           <p className="result-copy">You have seen all the questions currently available for this level. Unlock another run with coins.</p>
           <div className="retry-cost"><i className="coin-emoji" aria-label="coin" /><b>{SOLO_RETRY_COST}</b><span>COINS FOR 1 RETRY</span></div>
           <div className="retry-balance"><span>YOUR BALANCE</span><strong><i className="coin-emoji" aria-label="coin" /> {coins}</strong></div>
+          {error !== 'Not enough new questions remaining for this round' && <p className="result-copy" role="alert">{error}</p>}
           <div className="result-actions">
             <button className="result-primary" onClick={unlockRetry} disabled={retryBusy || coins < SOLO_RETRY_COST}>{retryBusy ? 'UNLOCKING…' : coins < SOLO_RETRY_COST ? 'NOT ENOUGH COINS' : 'UNLOCK RETRY'}</button>
             <button className="result-secondary" onClick={onClose}>BACK TO LEVELS</button>
@@ -619,11 +659,11 @@ function PresentationScreen({
     const percentage = Math.round((score / Math.max(questions.length, 1)) * 100)
     return <div className={'game-overlay ' + (isDark ? 'dark' : 'light')}>
       <div className="game-modal result-modal">
-        <div className="result-kicker">ROUND COMPLETE</div>
-        <div className="result-mark">✓</div>
+        <div className="result-kicker">{timedOut ? 'TIME EXPIRED' : 'ROUND COMPLETE'}</div>
+        <div className="result-mark">{timedOut ? '◷' : '✓'}</div>
         <p className="result-overline">{mode.toUpperCase()} · {language.toUpperCase()}</p>
-        <h1>{score === questions.length ? 'Perfect round.' : score >= 7 ? 'Strong run.' : score >= 4 ? 'Keep pushing.' : 'Round over.'}</h1>
-        <p className="result-copy">You got <strong>{score}/{questions.length}</strong> correct and finished with <strong>{percentage}%</strong>.</p>
+        <h1>{timedOut ? 'Time’s up.' : score === questions.length ? 'Perfect round.' : score >= 7 ? 'Strong run.' : score >= 4 ? 'Keep pushing.' : 'Round over.'}</h1>
+        <p className="result-copy">You got <strong>{score}/{questions.length}</strong> correct and finished with <strong>{percentage}%</strong>. {timedOut && !isCommunity ? 'Answer all ten before the timer expires to unlock the next level.' : ''}</p>
         <div className="result-stats"><div><b>{score}</b><span>CORRECT</span></div><div><b>+{roundCoinsEarned}</b><span><i className="coin-emoji" aria-label="coin" /> EARNED</span></div><div><b>{coins}</b><span><i className="coin-emoji" aria-label="coin" /> BALANCE</span></div></div>
         <div className="result-actions"><button className="result-primary" onClick={onClose}>BACK TO {isCommunity ? 'ARENA' : 'LEVELS'}</button></div>
       </div>
