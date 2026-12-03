@@ -173,9 +173,12 @@ export async function savePlayerProfile(input: { display_name: string; username?
   const session = await ensurePlayerSession()
   const displayName = input.display_name.trim()
   if (displayName.length < 2 || displayName.length > 24) throw new Error('Display name must be 2–24 characters.')
-  const { error } = await supabase.from('profiles').upsert({
-    user_id: session.user.id, display_name: displayName, username: input.username ?? null, avatar_url: input.avatar_url ?? null, age: input.age ?? null, bio: input.bio ?? null,
-  }, { onConflict: 'user_id' })
+  const payload: Record<string, unknown> = { user_id: session.user.id, display_name: displayName }
+  if (input.username !== undefined) payload.username = input.username
+  if (input.avatar_url !== undefined) payload.avatar_url = input.avatar_url
+  if (input.age !== undefined) payload.age = input.age
+  if (input.bio !== undefined) payload.bio = input.bio
+  const { error } = await supabase.from('profiles').upsert(payload, { onConflict: 'user_id' })
   if (error) throw error
 }
 
