@@ -229,7 +229,10 @@ export async function submitAnswer(body: {
   answer: string
   idempotency_key: string
 }) {
-  return invoke<{ correct: boolean; correct_answer?: string; explanation?: string | null; duplicate: boolean; coins_awarded: number }>('submit_answer', body)
+  const result = await invoke<{ correct: boolean; correct_answer?: string | string[]; explanation?: string | null; duplicate: boolean; coins_awarded: number }>('submit_answer', body)
+  return { ...result, correct_answer: Array.isArray(result.correct_answer)
+    ? (result.correct_answer[0] ?? null)
+    : (result.correct_answer ?? null) }
 }
 
 export async function useHint(body: {
