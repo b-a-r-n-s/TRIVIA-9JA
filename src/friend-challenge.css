@@ -1,0 +1,74 @@
+/* Private match. Quiet, compact game UI across all viewports. */
+.friend-arena .friend-game-modal{
+  width:min(480px,100%);max-height:calc(100svh - 24px);
+  padding:22px;overflow-y:auto;border:1px solid rgba(133,167,143,.26);
+  border-radius:22px;background:#101915;color:#f0f4ef;
+}
+.friend-game-header{display:flex;align-items:center;gap:12px;justify-content:space-between;padding-bottom:18px;border-bottom:1px solid rgba(255,255,255,.09)}
+.friend-game-header>span:nth-child(2){font:850 15px/1 Inter,sans-serif;letter-spacing:-.06em}
+.friend-game-header b{color:#9ac9a6}
+.friend-icon-button{display:grid;place-items:center;width:33px;height:33px;border:1px solid rgba(255,255,255,.12);border-radius:9px;background:transparent;color:inherit;cursor:pointer;font:500 25px/1 Inter,sans-serif}
+.friend-game-tag{color:#96a69c;font:800 9px/1.2 Inter,sans-serif;letter-spacing:.1em}
+.friend-game-content{padding:30px 0 12px}
+.friend-kicker{display:block;color:#8db99b;font:800 10px/1.4 Inter,sans-serif;letter-spacing:.12em;margin-bottom:9px}
+.friend-game-content h2{margin:0 0 13px;font:750 clamp(26px,6vw,33px)/1.13 Inter,sans-serif;letter-spacing:-.045em;color:inherit}
+.friend-game-content p{margin:0 0 23px;color:#a7b6ab;font:450 13px/1.65 Inter,sans-serif}
+.friend-game-actions{display:grid;gap:9px}
+.friend-main-button,.friend-alt-button{width:100%;min-height:48px;border-radius:10px;cursor:pointer;font:750 13px/1.1 Inter,sans-serif}
+.friend-main-button{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 15px;border:0;background:#bdd4bf;color:#0b1a12;margin-top:13px}
+.friend-main-button span{font-size:19px}
+.friend-main-button:disabled{opacity:.45;cursor:default}
+.friend-alt-button{border:1px solid rgba(202,229,208,.17);background:rgba(255,255,255,.035);color:#e0ebe1}
+.friend-field-label{display:block;color:#b4c4b7;font:700 12px/1.4 Inter,sans-serif;margin:14px 0 8px}
+.friend-language{padding:14px 12px;border:1px solid rgba(188,217,192,.23);border-radius:10px;font:750 14px/1.5 Inter,sans-serif}
+.friend-language small{display:block;margin-top:4px;color:#859a8b;font:450 11px/1.4 Inter,sans-serif}
+.friend-code-input{width:100%;height:50px;padding:0 14px;border:1px solid rgba(202,229,208,.24);border-radius:10px;background:rgba(0,0,0,.22);color:#f5f7f5;letter-spacing:.18em;font:800 18px/1 Inter,sans-serif;outline:none}
+.friend-code-input:focus{border-color:#bdd4bf}
+.friend-minor-button{display:block;margin:17px auto 0;padding:7px 12px;border:0;background:none;color:#a6b8a8;font:600 12px/1.2 Inter,sans-serif;cursor:pointer}
+.friend-invite{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px;border:1px dashed rgba(197,216,192,.45);border-radius:11px;background:rgba(255,255,255,.035)}
+.friend-invite span{font:800 22px/1 Inter,sans-serif;letter-spacing:.1em;user-select:all;overflow-wrap:anywhere}
+.friend-invite button{padding:8px 12px;border:0;border-radius:8px;background:rgba(186,211,188,.13);color:#d4e5d5;font:700 11px/1 Inter,sans-serif;cursor:pointer}
+.friend-waiting{display:flex;align-items:center;gap:9px;color:#b3c0b5;font:600 12px/1.5 Inter,sans-serif;margin:23px 0 17px}
+.friend-waiting span{width:8px;height:8px;flex-shrink:0;border-radius:50%;background:#9ebfa6;animation:friendPulse 1.8s ease-in-out infinite}
+@keyframes friendPulse{50%{opacity:.35}}
+.friend-play-meta{display:flex;justify-content:space-between;gap:14px;padding:0 0 16px;margin:0 0 24px;border-bottom:1px solid rgba(255,255,255,.09)}
+.friend-play-meta span{color:#a1b5a5;font:800 10px/1.4 Inter,sans-serif;letter-spacing:.1em}
+.friend-play-meta b{color:#f1f5f0;font:800 17px/1 Inter,sans-serif;margin-left:7px}
+.friend-play-meta .friend-time-urgent b{color:#f1a49c}
+.friend-game-content .friend-question{font:700 clamp(18px,5vw,23px)/1.38 Inter,sans-serif;letter-spacing:-.028em;margin-bottom:20px}
+.friend-options{display:grid;gap:9px}
+.friend-options button{display:flex;gap:12px;align-items:center;min-height:46px;padding:11px;border:1px solid rgba(192,216,194,.18);border-radius:10px;background:rgba(255,255,255,.03);color:#ecf2ed;font:550 12px/1.5 Inter,sans-serif;text-align:left;cursor:pointer}
+.friend-options button:not(:disabled):hover{border-color:rgba(171,211,184,.65);background:rgba(169,211,185,.08)}
+.friend-options button:disabled{opacity:.6;cursor:default}
+.friend-options button b{display:grid;place-items:center;flex-shrink:0;width:25px;height:25px;border-radius:6px;background:rgba(182,212,185,.1);color:#b7d6bd}
+.friend-game-content .friend-answer-note{margin:13px 0 0;font:750 12px/1.4 Inter,sans-serif}
+.friend-answer-note.correct{color:#9cdbac}.friend-answer-note.incorrect{color:#eca49a}
+.friend-scoreboard{display:flex;align-items:center;justify-content:space-around;gap:20px;border:1px solid rgba(190,216,198,.17);border-radius:13px;padding:18px;margin:21px 0}
+.friend-scoreboard div{text-align:center}
+.friend-scoreboard small{display:block;color:#a3b0a6;font:800 10px/1 Inter,sans-serif;letter-spacing:.1em}
+.friend-scoreboard b{display:block;margin-top:8px;font:800 40px/1 Inter,sans-serif}
+.friend-scoreboard>span{color:#8a9c8e;font:700 27px/1 Inter,sans-serif}
+.friend-game-error{margin:0 0 9px;padding:11px;border:1px solid rgba(245,142,142,.3);border-radius:8px;background:rgba(169,40,40,.08);color:#ffa9a1;font:600 12px/1.45 Inter,sans-serif}
+.friend-arena.light .friend-game-modal{background:#fcfdf9;color:#193022;border-color:rgba(33,77,44,.2)}
+.friend-arena.light .friend-game-header{border-color:rgba(25,60,39,.12)}
+.friend-arena.light .friend-icon-button{border-color:rgba(25,60,39,.18)}
+.friend-arena.light .friend-game-tag,.friend-arena.light .friend-kicker{color:#4c7858}
+.friend-arena.light .friend-game-content p,.friend-arena.light .friend-minor-button{color:#637365}
+.friend-arena.light .friend-main-button{background:#23583c;color:#fff}
+.friend-arena.light .friend-alt-button,.friend-arena.light .friend-language{background:#f5f8f2;color:#203e29;border-color:rgba(25,60,39,.18)}
+.friend-arena.light .friend-code-input{background:#fff;color:#203e29;border-color:rgba(25,60,39,.22)}
+.friend-arena.light .friend-invite{background:#f6f9f3;border-color:rgba(25,60,39,.3)}
+.friend-arena.light .friend-invite button{background:#e3eee0;color:#234d33}
+.friend-arena.light .friend-options button{background:#f5f8f2;color:#203e29;border-color:rgba(25,60,39,.16)}
+.friend-arena.light .friend-options button b{background:#e6eee3;color:#37694a}
+.friend-arena.light .friend-play-meta{border-color:rgba(25,60,39,.13)}
+.friend-arena.light .friend-play-meta b{color:#203e29}
+.friend-arena.light .friend-scoreboard{border-color:rgba(25,60,39,.17)}
+.friend-arena.light .friend-game-error{color:#a33730}
+@media(max-width:390px){
+  .friend-arena .friend-game-modal{padding:16px}
+  .friend-game-content{padding-top:23px}
+  .friend-game-tag{font-size:8px}
+  .friend-game-content h2{font-size:26px}
+}
+@media(prefers-reduced-motion:reduce){.friend-waiting span{animation:none}}
