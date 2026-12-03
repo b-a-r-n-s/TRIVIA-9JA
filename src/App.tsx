@@ -767,10 +767,31 @@ function App() {
   useEffect(() => {
     localStorage.setItem('trivia9ja.theme', theme)
     localStorage.setItem('trivia9ja.avatar', selectedAvatar)
-    if (profileAvatarUrl) localStorage.setItem('trivia9ja.avatarUrl', profileAvatarUrl)
-    else localStorage.removeItem('trivia9ja.avatarUrl')
+    if (profileAvatarUrl && !profileAvatarUrl.startsWith('blob:')) localStorage.setItem('trivia9ja.avatarUrl', profileAvatarUrl)
+    else if (!profileAvatarUrl) localStorage.removeItem('trivia9ja.avatarUrl')
     localStorage.setItem('trivia9ja.displayName', displayName)
   }, [theme, selectedAvatar, displayName, profileAvatarUrl])
+
+  useEffect(() => {
+    if (modal !== 'profile') return
+    let cancelled = false
+    ;(async () => {
+      try {
+        const [progress, profile] = await Promise.all([getPlayerProgress(), getPlayerProfile()])
+        if (cancelled) return
+        setCoins(progress.coins)
+        setProfileStats({ levels: progress.levels_completed, correct: progress.total_correct, answered: progress.total_answered })
+        if (profile) {
+          setDisplayName(profile.display_name)
+          setProfileAge(profile.age)
+          setProfileBio(profile.bio || '')
+          setProfileAvatarUrl(profile.avatar_url)
+          if (profile.avatar_url?.startsWith('emoji:')) setSelectedAvatar(profile.avatar_url.slice(6))
+        }
+      } catch {}
+    })()
+    return () => { cancelled = true }
+  }, [modal])
 
   useEffect(() => {
     window.history.replaceState(
@@ -796,6 +817,16 @@ function App() {
 
   const navigate = (nextModal: Modal = null, nextPresentation: PresentationState | null = null) => {
     window.history.pushState(
+      { trivia9ja: true, modal: nextModal, presentation: nextPresentation },
+      '',
+      window.location.href
+    )
+    setModal(nextModal)
+    setPresentation(nextPresentation)
+  }
+
+  const replaceCurrent = (nextModal: Modal = null, nextPresentation: PresentationState | null = null) => {
+    window.history.replaceState(
       { trivia9ja: true, modal: nextModal, presentation: nextPresentation },
       '',
       window.location.href
@@ -858,8 +889,8 @@ function App() {
             }
           }
         } catch {}
-        if (destination === 'community') navigate(null, { mode: 'community' })
-        else if (destination === 'friend') navigate('friend-mode')
+        if (destination === 'community') replaceCurrent(null, { mode: 'community' })
+        else if (destination === 'friend') replaceCurrent('friend-mode')
         else goBack()
       }}
     />
@@ -910,8 +941,8 @@ function App() {
           <span className="action-button green btn-shine">PLAY 2-MIN SOLO <Icon name="arrow" /></span>
         </button>
         <button className="card-glow-amber mode-card" onClick={() => openProtectedMode('community')}>
-          <div className="card-inner-surface" /><div className="card-top"><span>02 COMMUNITY RANKED</span><b className="gold-badge">🔥 FREE TODAY</b></div>
-          <div className="mode-body"><div className="mode-icon gold-icon"><Icon name="trophy" /></div><div className="mode-copy"><h2>Take on the nation.</h2><p>Compete against state champions online!</p></div></div>
+          <div className="card-inner-surface" /><div className="card-top"><span>02 COMMUNITY RANKED</span><b className="gold-badge">RANKED</b></div>
+          <div className="mode-body"><div className="mode-icon gold-icon"><Icon name="trophy" /></div><div className="mode-copy"><h2>Take on the nation.</h2><p>Set your score on the community leaderboard.</p></div></div>
           <span className="action-button amber-action btn-shine">PLAY COMMUNITY CHALLENGE <Icon name="arrow" /></span>
         </button>
         <button className="card-glow-friend mode-card friend-card" onClick={() => openProtectedMode('friend')}>
