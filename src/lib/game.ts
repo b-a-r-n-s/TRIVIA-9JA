@@ -281,3 +281,89 @@ export async function unlockSoloRetry(language: LanguageCode, level: number) {
     questions: data,
   }
 }
+
+
+export type FriendChallenge = {
+  id: string
+  invite_code: string
+  creator_id: string
+  opponent_id: string | null
+  language: LanguageCode
+  duration_seconds: number
+  status: 'waiting' | 'ready' | 'active' | 'completed'
+  started_at: string | null
+  expires_at: string | null
+  creator_score: number
+  opponent_score: number
+  winner_id: string | null
+}
+
+export async function createFriendChallenge(language: LanguageCode = 'en') {
+  await ensurePlayerSession()
+  return invoke<{ challenge: FriendChallenge }>('create_friend_challenge', { language })
+}
+
+export async function joinFriendChallenge(invite_code: string) {
+  await ensurePlayerSession()
+  return invoke<{ challenge: FriendChallenge }>('join_friend_challenge', { invite_code })
+}
+
+export async function getFriendChallenge(challenge_id: string): Promise<FriendChallenge | null> {
+  await ensurePlayerSession()
+  const { data, error } = await supabase.from('friend_challenges')
+    .select('id,invite_code,creator_id,opponent_id,language,duration_seconds,status,started_at,expires_at,creator_score,opponent_score,winner_id')
+    .eq('id', challenge_id)
+    .maybeSingle()
+  if (error) throw error
+  return data as FriendChallenge | null
+}
+
+export async function startFriendChallenge(challenge_id: string) {
+  await ensurePlayerSession()
+  return invoke<{ challenge: FriendChallenge }>('start_friend_challenge', { challenge_id })
+}
+
+export async function getFriendQuestion(challenge_id: string, position: number) {
+  await ensurePlayerSession()
+  return invoke<{ question: GameQuestion; position: number; expires_at: string }>(
+    'get_friend_question', { challenge_id, position }
+  )
+}
+
+export async function submitFriendAnswer(challenge_id: string, position: number, answer: string) {
+  await ensurePlayerSession()
+  return invoke<{ correct: boolean; score: number; duplicate: boolean; expires_at: string }>(
+    'submit_friend_answer', { challenge_id, position, answer }
+  )
+}
+
+export async function finishFriendChallenge(challenge_id: string) {
+  await ensurePlayerSession()
+  return invoke<{
+    challenge_id: string
+    creator_score: number
+    opponent_score: number
+    winner_id: string | null
+    coins_awarded: number
+    you_won: boolean
+    tie: boolean
+  }>('finish_friend_challenge', { challenge_id })
+}
+
+export type CommunityLeaderboardEntry = {
+  user_id: string
+  display_name?: string | null
+  username?: string | null
+  score: number
+  language?: string
+  rank?: number
+  total_score?: number
+  games_played?: number
+}
+
+export async function getCommunityLeaderboard(language: LanguageCode = 'en') {
+  await ensurePlayerSession()
+  return invoke<{ language: string; entries: CommunityLeaderboardEntry[] }>(
+    'get_community_leaderboard', { language, limit: 20 }
+  )
+}
