@@ -367,3 +367,16 @@ export async function getCommunityLeaderboard(language: LanguageCode = 'en') {
     'get_community_leaderboard', { language, limit: 20 }
   )
 }
+
+
+export async function getNextFriendPosition(challenge_id: string) {
+  const session = await ensurePlayerSession()
+  const { data, error } = await supabase.from('friend_challenge_answers')
+    .select('position')
+    .eq('challenge_id', challenge_id)
+    .eq('user_id', session.user.id)
+    .order('position', { ascending: false })
+    .limit(1)
+  if (error) throw error
+  return Number(data?.[0]?.position ?? 0) + 1
+}
