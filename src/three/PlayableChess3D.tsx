@@ -312,12 +312,18 @@ export function PlayableChess3D({
       orbitPitch += (st.targetPitch - orbitPitch) * 0.1
       orbitRadius += (st.targetRadius - orbitRadius) * 0.1
 
-      // Keep board slightly centered-left on wide desktop to leave clean space for the right move tape
-      const wideOffset = renderer.domElement.clientWidth > 1060 ? 0.65 : 0
+      const cw = renderer.domElement.clientWidth || 1
+      const ch = renderer.domElement.clientHeight || 1
+      const aspect = cw / ch
+      // Pull camera back on portrait phones so files a–h and rim coordinates breathe cleanly inside screen edges
+      const portraitBoost = aspect < 0.95 ? Math.min(2.05, 1.04 / Math.max(aspect, 0.42)) : 1
+      const effectiveRadius = orbitRadius * portraitBoost
+
+      const wideOffset = cw > 1060 ? 0.65 : 0
       camera.position.set(
-        Math.sin(orbitAngle) * Math.cos(orbitPitch) * orbitRadius + wideOffset,
-        Math.sin(orbitPitch) * orbitRadius,
-        Math.cos(orbitAngle) * Math.cos(orbitPitch) * orbitRadius,
+        Math.sin(orbitAngle) * Math.cos(orbitPitch) * effectiveRadius + wideOffset,
+        Math.sin(orbitPitch) * effectiveRadius,
+        Math.cos(orbitAngle) * Math.cos(orbitPitch) * effectiveRadius,
       )
       camera.lookAt(wideOffset, 0.12, 0)
 

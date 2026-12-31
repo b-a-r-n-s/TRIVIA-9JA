@@ -6,7 +6,6 @@ import { renderAvatar } from './ChessPieces'
 
 export function ArenaHome({
   session,
-  theme,
   tier,
   activePlayers,
   onStartSolo,
@@ -15,7 +14,7 @@ export function ArenaHome({
   onChallengePlayer,
 }: {
   session: SessionBundle
-  theme: 'dark' | 'light'
+  theme?: 'dark' | 'light'
   tier: RenderTier
   activePlayers: ActivePlayer[]
   onStartSolo: () => void
@@ -31,50 +30,41 @@ export function ArenaHome({
 
   return (
     <section className="hero-overlay-stage">
-      {/* Left: Pure Editorial Typography floating over the open 100vw 3D world */}
+      <div className="hero-mobile-scrim" aria-hidden="true" />
+
+      {/* Pure minimal copy floating cleanly over open 3D space */}
       <div className="hero-copy">
         <div className="hero-season">
           <span className="status-dot" />
-          SEASON 01 · NIGERIAN INTELLECT &amp; 3D CHESS
+          TRIVIA &amp; CHESS
         </div>
 
         <h1 className="hero-headline">
-          {theme === 'dark' ? (
-            <>
-              PLAY
-              <br />
-              BEYOND.
-            </>
-          ) : (
-            <>
-              SHARP MINDS.
-              <br />
-              LIVE BOARDS.
-            </>
-          )}
+          PLAY
+          <br />
+          BEYOND.
         </h1>
 
         <p className="hero-sub">
-          Intellectual Nigerian trivia meets sculpted 3D chess. Outthink our tactical AI or duel
-          active players live.
+          Nigerian trivia and live chess — solo, vs computer, or head-to-head.
         </p>
 
         <div className="hero-cta-row">
           <button type="button" className="btn btn-primary" onClick={onStartSolo}>
-            PLAY TRIVIA <ArrowUpRight size={17} />
+            Play Trivia <ArrowUpRight size={17} />
           </button>
           <button type="button" className="btn btn-brass" onClick={onGoChess}>
-            <Crown size={16} /> ENTER 3D CHESS
+            <Crown size={16} /> Play Chess
           </button>
           <button type="button" className="btn btn-secondary" onClick={onQuickMatchChess}>
-            <Swords size={15} /> {activePlayers.length} ACTIVE
+            <Swords size={15} /> {activePlayers.length} Online
           </button>
         </div>
 
         <div className="hero-metrics-inline" aria-label="Player stats">
           <div className="hero-metric">
             <strong>{Math.min(session.progress.current_level, 10)} / 10</strong>
-            <span>Trivia Level</span>
+            <span>Level</span>
           </div>
           <div className="hero-metric">
             <strong>{accuracy}%</strong>
@@ -88,10 +78,10 @@ export function ArenaHome({
       </div>
 
       <span className="hero-orbit-hint">
-        {tier === 'css' ? 'CSS 3D LITE MODE' : 'DRAG ANYWHERE TO ORBIT 3D SCENE'}
+        {tier === 'css' ? 'LITE 2D MODE' : 'DRAG TO ORBIT'}
       </span>
 
-      {/* Floating Compact Live Challengers Ticker (Desktop bottom-right) */}
+      {/* Floating Compact Live Players Ticker (Desktop bottom-right) */}
       <aside className="live-ticker-float" aria-label="Live active players">
         <button
           type="button"
@@ -99,7 +89,7 @@ export function ArenaHome({
           onClick={() => setTickerOpen(o => !o)}
         >
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-            <Radio size={13} color="var(--emerald-hi)" /> LIVE ARENA ({activePlayers.length})
+            <Radio size={13} color="var(--emerald-hi)" /> ONLINE ({activePlayers.length})
           </span>
           {tickerOpen ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
         </button>
@@ -116,7 +106,7 @@ export function ArenaHome({
                   </div>
                 </div>
                 <button type="button" className="btn btn-primary btn-sm" onClick={onQuickMatchChess}>
-                  Seek
+                  Play
                 </button>
               </div>
             ) : (

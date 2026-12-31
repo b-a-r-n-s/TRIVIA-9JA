@@ -233,17 +233,19 @@ export function HeroScene3D({
     const motes = new THREE.Points(moteGeo, moteMat)
     scene.add(motes)
 
-    // Responsive camera framing: shift diorama gracefully right on desktop so left hero headline floats in open air
+    // Responsive camera framing: right-offset on wide desktop, upper-stage centered on portrait phones
     const applyCameraFraming = (w: number, h: number) => {
-      camera.aspect = w / h
+      const aspect = w / Math.max(h, 1)
+      camera.aspect = aspect
       camera.updateProjectionMatrix()
-      const isWide = w >= 980
-      if (isWide) {
+      if (w >= 980) {
         camera.position.set(5.4, 5.5, 8.6)
         camera.lookAt(-1.65, 0.55, 0)
       } else {
-        camera.position.set(6.2, 6.0, 8.8)
-        camera.lookAt(0, 0.35, 0)
+        const zoom = aspect < 0.75 ? Math.min(1.52, 0.88 / Math.max(aspect, 0.45)) : 1.08
+        camera.position.set(5.6 * zoom, 5.8 * zoom, 8.0 * zoom)
+        // Look slightly below board center so diorama shifts into upper 45% of portrait screens
+        camera.lookAt(0, -1.35, 0)
       }
     }
     applyCameraFraming(width, height)

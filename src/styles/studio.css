@@ -684,44 +684,13 @@ textarea:focus-visible {
   white-space: nowrap;
 }
 
-@media (max-width: 980px) {
-  .hero-backdrop-css3d {
-    padding-left: 0;
-    align-items: start;
-    padding-top: 90px;
-  }
+.hero-mobile-scrim {
+  display: none;
+}
 
-  .hero-overlay-stage {
-    align-items: flex-end;
-    padding-bottom: 18px;
-  }
-
-  .hero-orbit-hint {
-    display: none;
-  }
-
-  .hud-right-rail {
-    display: none;
-  }
-
-  .hud-top-left {
-    top: 76px;
-    left: 12px;
-  }
-
-  .hud-top-right {
-    top: 76px;
-    right: 12px;
-  }
-
-  .hud-bottom-left {
-    bottom: 14px;
-    left: 12px;
-  }
-
-  .chess-bottom-hint {
-    display: none;
-  }
+.mobile-sheet-header,
+.mobile-moves-trigger {
+  display: none;
 }
 
 /* Pure CSS 3D Isometric Fallback Diorama (zero WebGL overhead for low-end devices) */
@@ -2073,20 +2042,47 @@ textarea:focus-visible {
   margin-top: 4px;
 }
 
-/* ==================== RESPONSIVE ==================== */
+/* ==================== RESPONSIVE (TABLET & MOBILE DEVICES) ==================== */
 @media (max-width: 980px) {
-  .hero-spatial {
-    grid-template-columns: 1fr;
-    min-height: auto;
-    padding-top: 12px;
+  .hero-backdrop-css3d {
+    padding-left: 0;
+    align-items: start;
+    padding-top: 86px;
   }
 
-  .hero-3d-stage {
-    height: 360px;
-    order: -1;
+  .hero-overlay-stage {
+    min-height: calc(100svh - 184px);
+    align-items: flex-end;
+    padding-bottom: 6px;
   }
 
-  .live-ticker-float {
+  .hero-mobile-scrim {
+    display: block;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 62svh;
+    z-index: 1;
+    pointer-events: none;
+    background: linear-gradient(
+      to top,
+      var(--bg) 0%,
+      color-mix(in srgb, var(--bg) 92%, transparent) 46%,
+      color-mix(in srgb, var(--bg) 42%, transparent) 78%,
+      transparent 100%
+    );
+  }
+
+  .hero-copy {
+    max-width: 100%;
+    width: 100%;
+    padding: 0 0 8px;
+  }
+
+  .hero-orbit-hint,
+  .live-ticker-float,
+  .chess-bottom-hint {
     display: none;
   }
 
@@ -2099,11 +2095,98 @@ textarea:focus-visible {
   .level-map-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+
+  /* Mobile Full-Screen Chess HUD — zero collisions, full access to Moves/Draw/Resign/Game Over */
+  .hud-top-left {
+    top: 70px;
+    left: 12px;
+    right: 12px;
+    gap: 8px;
+  }
+
+  .hud-top-left .hud-player-card {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .hud-top-right {
+    top: 70px;
+    right: 12px;
+    gap: 6px;
+  }
+
+  .hud-bottom-left {
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    left: 12px;
+    right: 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .hud-bottom-left .hud-player-card {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .mobile-moves-trigger {
+    display: inline-flex;
+    height: 46px;
+    padding: 0 14px;
+    border-radius: 14px;
+    flex-shrink: 0;
+  }
+
+  .hud-right-rail {
+    display: none;
+    position: fixed;
+    top: auto;
+    left: 10px;
+    right: 10px;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    width: auto;
+    max-height: 76svh;
+    overflow-y: auto;
+    padding: 14px;
+    border-radius: 22px;
+    background: var(--surface-solid);
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--glass-shadow);
+    z-index: 80;
+    pointer-events: auto;
+  }
+
+  .hud-right-rail.mobile-open {
+    display: flex;
+  }
+
+  .mobile-sheet-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .chess-2d-center {
+    padding: 162px 12px 76px;
+  }
+
+  .chess-board-wrap.chess-2d-sized {
+    width: min(calc(100vw - 24px), calc(100svh - 244px));
+  }
 }
 
 @media (max-width: 720px) {
   .spatial-topbar-wrap {
-    padding: 10px 12px 0;
+    padding: 8px 10px 0;
+  }
+
+  .spatial-topbar,
+  [data-theme='light'] .spatial-topbar {
+    height: 52px;
+    padding: 0 10px 0 12px;
+    gap: 8px;
   }
 
   .top-links,
@@ -2111,16 +2194,221 @@ textarea:focus-visible {
     display: none;
   }
 
+  .profile-chip {
+    padding: 2px;
+  }
+
   .spatial-main {
-    padding: 16px 14px 102px;
+    padding: 14px 12px 98px;
+  }
+
+  .hero-headline {
+    font-size: clamp(40px, 12vw, 56px);
+    margin-bottom: 12px;
+  }
+
+  .hero-sub {
+    font-size: 14px;
+    margin-bottom: 20px;
+  }
+
+  .hero-cta-row {
+    gap: 8px;
+  }
+
+  .hero-cta-row .btn {
+    height: 44px;
+    padding: 0 16px;
+    font-size: 13px;
+  }
+
+  .hero-metrics-inline {
+    gap: 18px;
+    margin-top: 20px;
+    padding-top: 14px;
+  }
+
+  .hero-metric strong {
+    font-size: 17px;
+  }
+
+  .panel,
+  .question-monolith {
+    padding: 18px;
+    border-radius: 18px;
   }
 
   .options-grid {
     grid-template-columns: 1fr;
+    gap: 9px;
+  }
+
+  .option-btn {
+    min-height: 54px;
+    padding: 12px 13px;
+    font-size: 14px;
+  }
+
+  .explanation-box {
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .explanation-box .btn {
+    width: 100%;
+  }
+
+  .spatial-dock-wrap {
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
   }
 
   .dock-item {
-    min-width: 60px;
+    min-width: 62px;
+    height: 46px;
     padding: 0 8px;
   }
 }
+
+@media (max-width: 480px) {
+  .brand-text {
+    font-size: 15px;
+  }
+
+  .brand-prism {
+    width: 22px;
+    height: 22px;
+  }
+
+  .header-utils {
+    gap: 5px;
+  }
+
+  .tier-pill {
+    height: 30px;
+    padding: 0 8px;
+    font-size: 10px;
+  }
+
+  .coin-pill {
+    height: 30px;
+    padding: 0 9px;
+    font-size: 11px;
+    gap: 5px;
+  }
+
+  .icon-btn {
+    width: 30px;
+    height: 30px;
+  }
+
+  .profile-chip {
+    height: 30px;
+  }
+
+  .avatar-circle {
+    width: 24px;
+    height: 24px;
+    font-size: 13px;
+  }
+
+  .hud-top-left {
+    top: 64px;
+  }
+
+  .hud-top-right {
+    top: 64px;
+  }
+
+  .hud-pill-btn {
+    height: 32px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+
+  .view-mode-btn {
+    padding: 4px 7px;
+    font-size: 11px;
+  }
+
+  .tc-grid {
+    gap: 6px;
+  }
+
+  .tc-btn {
+    padding: 9px 4px;
+  }
+
+  .tc-btn strong {
+    font-size: 12px;
+  }
+
+  .diff-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .invite-code-text {
+    font-size: 19px;
+  }
+
+  .result-card {
+    padding: 24px 18px;
+  }
+
+  .result-metrics b {
+    font-size: 20px;
+  }
+}
+
+@media (max-width: 370px) {
+  .brand-text {
+    font-size: 14px;
+  }
+
+  .coin-dot {
+    display: none;
+  }
+
+  .hero-cta-row .btn {
+    flex: 1 1 auto;
+  }
+}
+
+.chess-quick-actions {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 10px;
+}
+
+.brand-text {
+  white-space: nowrap;
+}
+
+@media (max-width: 480px) {
+  .chess-quick-actions {
+    grid-template-columns: 1fr;
+  }
+
+  .spatial-topbar,
+  [data-theme='light'] .spatial-topbar {
+    padding: 0 8px 0 10px;
+    gap: 6px;
+  }
+
+  .hud-pill-btn {
+    height: 36px;
+  }
+}
+
+/* Disable hover tilt/lift on touch devices for crisp mobile tap feel */
+@media (hover: none) {
+  .question-monolith {
+    transform: none !important;
+  }
+
+  .btn:hover:not(:disabled),
+  .option-btn:hover:not(:disabled),
+  .mode-tile:hover {
+    transform: none;
+  }
+}
+

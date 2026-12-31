@@ -245,14 +245,14 @@ export function ChessArena({
     <div>
       <div className="section-header" style={{ flexWrap: 'wrap' }}>
         <div>
-          <span className="eyebrow brass">TACTICAL CHESS STUDIO</span>
+          <span className="eyebrow brass">CHESS</span>
           <h1 className="h2-section" style={{ marginTop: 4 }}>
-            Play Computer or Anyone Active.
+            Play Chess.
           </h1>
         </div>
         <span className="pillar-tag brass">
           <Crown size={12} style={{ marginRight: 5, verticalAlign: '-1px' }} />
-          YOUR RATING: {session.progress.chess_elo} ELO ({session.progress.chess_wins}W-{session.progress.chess_losses}L)
+          {session.progress.chess_elo} ELO ({session.progress.chess_wins}W-{session.progress.chess_losses}L)
         </span>
       </div>
 
@@ -263,15 +263,15 @@ export function ChessArena({
         <section className="panel">
           <div className="section-header" style={{ marginBottom: 6 }}>
             <div>
-              <span className="eyebrow">01 / LIVE MULTIPLAYER</span>
+              <span className="eyebrow">ONLINE</span>
               <h2 className="h3-card" style={{ marginTop: 4 }}>
-                Play vs Active Players
+                Live Players
               </h2>
             </div>
             <Swords size={20} color="var(--emerald-hi)" />
           </div>
           <p className="muted" style={{ fontSize: 14, margin: 0 }}>
-            Auto-pair instantly with an active player or send a private link &amp; QR code to challenge anyone on X.
+            Match with anyone active or send a private invite link.
           </p>
 
           <div className="tc-grid">
@@ -288,7 +288,7 @@ export function ChessArena({
             ))}
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 10 }}>
+          <div className="chess-quick-actions">
             <button
               type="button"
               className="btn btn-primary"
