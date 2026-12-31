@@ -2,7 +2,7 @@ import crypto from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { SignJWT, jwtVerify } from 'jose'
 import bcrypt from 'bcryptjs'
-import { query, withTransaction } from './db'
+import { query, withTransaction } from './db.js'
 
 const COOKIE_NAME = 'trivia9ja_session'
 const SESSION_MAX_AGE = 60 * 60 * 24 * 30 // 30 days

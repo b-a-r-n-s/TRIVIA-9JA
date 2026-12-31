@@ -1,6 +1,6 @@
 import crypto from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { query } from './db'
+import { query } from './db.js'
 import {
   clearSessionCookie,
   createGuestUser,
@@ -10,9 +10,9 @@ import {
   setSessionCookie,
   signSessionToken,
   verifyPassword,
-} from './auth'
-import * as trivia from './trivia'
-import * as chess from './chess'
+} from './auth.js'
+import * as trivia from './trivia.js'
+import * as chess from './chess.js'
 
 async function readJsonBody(req: IncomingMessage): Promise<any> {
   // Vercel may pre-parse req.body
@@ -52,7 +52,9 @@ function sendJson(res: ServerResponse, status: number, payload: unknown) {
 export async function handleApiRequest(req: IncomingMessage, res: ServerResponse) {
   const method = (req.method || 'GET').toUpperCase()
   const parsedUrl = new URL(req.url || '/', 'http://localhost')
-  const pathname = parsedUrl.pathname.replace(/\/+$/, '') || '/'
+  const rewrittenPath = parsedUrl.searchParams.get('__path')
+  const rawPathname = rewrittenPath ? `/api/${rewrittenPath.replace(/^\/+/, '')}` : parsedUrl.pathname
+  const pathname = rawPathname.replace(/\/+$/, '') || '/'
 
   if (method === 'OPTIONS') {
     res.statusCode = 204
