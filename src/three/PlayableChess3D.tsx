@@ -440,6 +440,24 @@ export function PlayableChess3D({
       movedFromVec = new THREE.Vector3(fx, 0.055, fz)
     }
 
+    // Detect castling so both King and Rook animate smoothly across the 3D marble board
+    let castledRook: { from: THREE.Vector3; toSq: string } | null = null
+    if (lastMove) {
+      if (lastMove.from === 'e1' && lastMove.to === 'g1') {
+        const [rx, rz] = squareToWorld('h1')
+        castledRook = { from: new THREE.Vector3(rx, 0.055, rz), toSq: 'f1' }
+      } else if (lastMove.from === 'e1' && lastMove.to === 'c1') {
+        const [rx, rz] = squareToWorld('a1')
+        castledRook = { from: new THREE.Vector3(rx, 0.055, rz), toSq: 'd1' }
+      } else if (lastMove.from === 'e8' && lastMove.to === 'g8') {
+        const [rx, rz] = squareToWorld('h8')
+        castledRook = { from: new THREE.Vector3(rx, 0.055, rz), toSq: 'f8' }
+      } else if (lastMove.from === 'e8' && lastMove.to === 'c8') {
+        const [rx, rz] = squareToWorld('a8')
+        castledRook = { from: new THREE.Vector3(rx, 0.055, rz), toSq: 'd8' }
+      }
+    }
+
     st.pieceGroup.clear()
     st.pieceMap.clear()
     st.anims = []
@@ -470,6 +488,9 @@ export function PlayableChess3D({
         if (lastMove && lastMove.to === sq && movedFromVec) {
           mesh.position.copy(movedFromVec)
           st.anims.push({ mesh, from: movedFromVec.clone(), to: targetPos.clone(), t: 0 })
+        } else if (castledRook && castledRook.toSq === sq && cell.type === 'r') {
+          mesh.position.copy(castledRook.from)
+          st.anims.push({ mesh, from: castledRook.from.clone(), to: targetPos.clone(), t: 0 })
         }
       }
     }

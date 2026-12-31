@@ -94,11 +94,26 @@ export async function getNextQuestions(
     [language, targetLevel, session.user.id, since, safeLimit],
   )
 
+  let rows = unseenRes.rows
+  // Zero-friction flow: if fewer than safeLimit unseen remain, seamlessly top up from this level so players can always jump straight back in
+  if (rows.length < safeLimit) {
+    const existingIds = rows.map(r => r.id)
+    const topUpRes = await query(
+      `SELECT q.* FROM questions q
+       WHERE q.active = true AND q.language = $1 AND q.mode = 'solo' AND q.level = $2
+         AND ($3::uuid[] IS NULL OR cardinality($3::uuid[]) = 0 OR NOT (q.id = ANY($3::uuid[])))
+       ORDER BY random()
+       LIMIT $4`,
+      [language, targetLevel, existingIds.length ? existingIds : null, safeLimit - rows.length],
+    )
+    rows = [...rows, ...topUpRes.rows]
+  }
+
   return {
     pool_key: `solo:${language}:${targetLevel}`,
-    exhausted: unseenRes.rows.length < safeLimit,
-    replay: false,
-    questions: unseenRes.rows.map(sanitizeQuestion),
+    exhausted: rows.length === 0,
+    replay: rows.length > unseenRes.rows.length,
+    questions: rows.map(sanitizeQuestion),
   }
 }
 
@@ -111,6 +126,8 @@ export async function submitAnswer(
     attempt_id?: string
     answer: string
     idempotency_key: string
+    streak?: number
+    response_ms?: number
   },
 ) {
   if (!body.question_id || !body.answer || !body.idempotency_key) {
@@ -132,6 +149,9 @@ export async function submitAnswer(
         correct_answer: dup.rows[0].correct_answer,
         explanation: dup.rows[0].explanation ?? null,
         duplicate: true,
+        speed_tier: 'normal' as const,
+        speed_bonus: 0,
+        streak_bonus: 0,
         coins_awarded: Number(dup.rows[0].coins_awarded ?? 0),
         coins_remaining: Number(dup.rows[0].coins ?? 0),
       }
@@ -144,15 +164,38 @@ export async function submitAnswer(
     const question = qRes.rows[0]
     if (!question) throw Object.assign(new Error('Question not found.'), { status: 404 })
 
+    const isTimeout = String(body.answer).trim() === '__TIMEOUT__'
     const isCorrect =
+      !isTimeout &&
       String(body.answer).trim().toLowerCase() === String(question.correct_answer).trim().toLowerCase()
 
-    // Check if replay of an already-completed solo level (reduced coin reward to prevent farming)
     const isReplay =
       body.mode === 'solo' &&
       body.level !== null &&
       body.level <= session.progress.levels_completed
-    const coinsAwarded = isCorrect ? (body.mode === 'community' ? 4 : isReplay ? 2 : 5) : 0
+
+    const safeResponseMs = Math.max(250, Math.min(Number(body.response_ms ?? 12000), 15000))
+    const safeStreak = Math.max(0, Math.min(Math.floor(Number(body.streak ?? 0)), 10))
+
+    let speedTier: 'lightning' | 'fast' | 'normal' = 'normal'
+    let speedBonus = 0
+    let streakBonus = 0
+    let coinsAwarded = 0
+
+    if (isCorrect) {
+      const baseCoins = body.mode === 'community' ? 4 : isReplay ? 2 : 5
+      if (safeResponseMs <= 3500) {
+        speedTier = 'lightning'
+        speedBonus = isReplay ? 2 : 4
+      } else if (safeResponseMs <= 6500) {
+        speedTier = 'fast'
+        speedBonus = isReplay ? 1 : 2
+      }
+      if (safeStreak >= 2) {
+        streakBonus = Math.min(safeStreak - 1, isReplay ? 2 : 5)
+      }
+      coinsAwarded = baseCoins + speedBonus + streakBonus
+    }
 
     await client.query(
       `INSERT INTO user_answers (user_id, question_id, mode, level, attempt_id, selected_answer, is_correct, coins_awarded, idempotency_key)
@@ -196,6 +239,9 @@ export async function submitAnswer(
       correct_answer: question.correct_answer,
       explanation: question.explanation ?? null,
       duplicate: false,
+      speed_tier: speedTier,
+      speed_bonus: speedBonus,
+      streak_bonus: streakBonus,
       coins_awarded: coinsAwarded,
       coins_remaining: Number(prog.rows[0]?.coins ?? session.progress.coins),
     }
