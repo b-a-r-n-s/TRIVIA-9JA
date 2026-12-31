@@ -6,18 +6,30 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "db:setup": "node scripts/setup-neon.mjs",
+    "migrate:supabase": "node scripts/migrate-supabase-to-neon.mjs"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.57.0",
+    "@neondatabase/serverless": "^1.2.2",
+    "@types/bcryptjs": "^2.4.6",
+    "@types/pg": "^8.23.1",
+    "@types/three": "^0.188.0",
+    "bcryptjs": "^3.0.3",
+    "chess.js": "^1.4.0",
+    "jose": "^6.3.1",
+    "lucide-react": "^1.98.0",
+    "pg": "^8.23.1",
     "qrcode": "^1.5.4",
     "react": "^19.1.1",
-    "react-dom": "^19.1.1"
+    "react-dom": "^19.1.1",
+    "three": "^0.188.0"
   },
   "devDependencies": {
     "@types/qrcode": "^1.5.5",
     "@types/react": "^19.1.12",
     "@types/react-dom": "^19.1.9",
+    "@vercel/node": "^44.0.0",
     "@vitejs/plugin-react": "^6.0.1",
     "typescript": "^5.9.2",
     "vite": "^8.3.0"
