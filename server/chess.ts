@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import { Chess } from 'chess.js'
-import { query, withTransaction } from './db'
-import type { SessionBundle } from './auth'
+import { query, withTransaction } from './db.js'
+import type { SessionBundle } from './auth.js'
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 

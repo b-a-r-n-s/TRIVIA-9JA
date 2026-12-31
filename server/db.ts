@@ -1,6 +1,5 @@
-import fs from 'node:fs'
-import path from 'node:path'
 import pg from 'pg'
+import { SCHEMA_SQL, SEED_SQL } from './sqlBundle.js'
 
 const { Pool } = pg
 
@@ -19,14 +18,14 @@ export function getPool(): pg.Pool {
     process.env.DATABASE_URL || process.env.POSTGRES_URL || process.env.NEON_DATABASE_URL,
   )
   if (!connectionString) {
-    throw new Error('DATABASE_URL is not configured. Add your Neon Postgres connection string to your environment.')
+    throw new Error('DATABASE_URL is not configured. Add your Neon Postgres connection string to Vercel Environment Variables.')
   }
 
   const isLocal = /localhost|127\.0\.0\.1/.test(connectionString)
   poolInstance = new Pool({
     connectionString,
-    max: 6,
-    idleTimeoutMillis: 20_000,
+    max: 5,
+    idleTimeoutMillis: 15_000,
     connectionTimeoutMillis: 10_000,
     ...(isLocal ? {} : { ssl: { rejectUnauthorized: false } }),
   })
@@ -34,7 +33,7 @@ export function getPool(): pg.Pool {
 }
 
 /**
- * Ensures the Neon schema (and seed bank when empty) is initialized once per cold start.
+ * Ensures the Neon schema and curated Nigerian trivia seed bank exist once per cold start.
  */
 export async function ensureSchema(): Promise<void> {
   if (schemaReadyPromise) return schemaReadyPromise
@@ -44,19 +43,11 @@ export async function ensureSchema(): Promise<void> {
       `SELECT to_regclass('public.chess_games') AS exists`,
     )
     if (!check.rows[0]?.exists) {
-      const schemaPath = path.resolve(process.cwd(), 'db', 'schema.sql')
-      if (fs.existsSync(schemaPath)) {
-        const sql = fs.readFileSync(schemaPath, 'utf8')
-        await pool.query(sql)
-      }
+      await pool.query(SCHEMA_SQL)
     }
     const qCount = await pool.query<{ cnt: number }>(`SELECT count(*)::int AS cnt FROM questions`)
     if ((qCount.rows[0]?.cnt ?? 0) === 0) {
-      const seedPath = path.resolve(process.cwd(), 'db', 'seed.sql')
-      if (fs.existsSync(seedPath)) {
-        const seedSql = fs.readFileSync(seedPath, 'utf8')
-        await pool.query(seedSql)
-      }
+      await pool.query(SEED_SQL)
     }
   })().catch(err => {
     schemaReadyPromise = null

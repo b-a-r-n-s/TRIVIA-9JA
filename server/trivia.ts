@@ -1,6 +1,6 @@
 import crypto from 'node:crypto'
-import { query, withTransaction } from './db'
-import type { SessionBundle } from './auth'
+import { query, withTransaction } from './db.js'
+import type { SessionBundle } from './auth.js'
 
 export const SOLO_RETRY_COST = 25
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'

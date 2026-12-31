@@ -1,5 +1,5 @@
 import type { Plugin } from 'vite'
-import { handleApiRequest } from './router'
+import { handleApiRequest } from './router.js'
 
 /**
  * Vite dev/preview middleware so `/api/*` runs locally with the exact same router as Vercel.
