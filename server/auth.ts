@@ -138,7 +138,7 @@ export async function loadSessionBundle(userId: string): Promise<SessionBundle |
       user_id: row.id,
       display_name: row.display_name || 'Naija Player',
       username: row.username ?? null,
-      avatar_url: row.avatar_url || 'emoji:eagle',
+      avatar_url: row.avatar_url || 'bust:slate',
       age: row.age ?? null,
       bio: row.bio || '',
       theme: row.theme || 'dark',
@@ -167,7 +167,7 @@ export async function createGuestUser(): Promise<SessionBundle> {
     )
     const id = u.rows[0].id
     await client.query(
-      `INSERT INTO profiles (user_id, display_name, avatar_url) VALUES ($1, $2, 'emoji:eagle')`,
+      `INSERT INTO profiles (user_id, display_name, avatar_url) VALUES ($1, $2, 'bust:slate')`,
       [id, displayName],
     )
     await client.query(

@@ -13,13 +13,13 @@ export function createStudioEnvironment(
   pmrem.compileEquirectangularShader()
 
   const envScene = new THREE.Scene()
-  envScene.background = new THREE.Color(theme === 'dark' ? 0x050806 : 0xf4efe6)
+  envScene.background = new THREE.Color(theme === 'dark' ? 0x050806 : 0xf4f6f9)
 
   // Overhead studio softbox strip
   const topBox = new THREE.Mesh(
     new THREE.PlaneGeometry(16, 16),
     new THREE.MeshBasicMaterial({
-      color: theme === 'dark' ? new THREE.Color(2.4, 2.35, 2.15) : new THREE.Color(2.2, 2.15, 2.05),
+      color: theme === 'dark' ? new THREE.Color(2.4, 2.35, 2.15) : new THREE.Color(2.35, 2.4, 2.48),
       side: THREE.DoubleSide,
     }),
   )
@@ -27,11 +27,11 @@ export function createStudioEnvironment(
   topBox.rotation.x = Math.PI / 2
   envScene.add(topBox)
 
-  // Warm gold/amber key studio softbox (right)
+  // Key studio softbox (right)
   const rightBox = new THREE.Mesh(
     new THREE.PlaneGeometry(12, 8),
     new THREE.MeshBasicMaterial({
-      color: theme === 'dark' ? new THREE.Color(3.0, 2.25, 1.15) : new THREE.Color(1.9, 1.75, 1.55),
+      color: theme === 'dark' ? new THREE.Color(3.0, 2.25, 1.15) : new THREE.Color(1.95, 2.02, 2.15),
       side: THREE.DoubleSide,
     }),
   )
@@ -43,7 +43,7 @@ export function createStudioEnvironment(
   const leftBox = new THREE.Mesh(
     new THREE.PlaneGeometry(12, 8),
     new THREE.MeshBasicMaterial({
-      color: theme === 'dark' ? new THREE.Color(0.45, 2.6, 1.65) : new THREE.Color(1.2, 1.75, 1.48),
+      color: theme === 'dark' ? new THREE.Color(0.45, 2.6, 1.65) : new THREE.Color(1.35, 1.75, 1.62),
       side: THREE.DoubleSide,
     }),
   )
@@ -51,11 +51,11 @@ export function createStudioEnvironment(
   leftBox.lookAt(0, 0, 0)
   envScene.add(leftBox)
 
-  // Subtle front fill strip so dark obsidian silhouettes catch crisp front bevels
+  // Subtle front fill strip so dark silhouettes catch crisp front bevels
   const frontBox = new THREE.Mesh(
     new THREE.PlaneGeometry(14, 5),
     new THREE.MeshBasicMaterial({
-      color: theme === 'dark' ? new THREE.Color(1.1, 1.25, 1.18) : new THREE.Color(1.6, 1.55, 1.45),
+      color: theme === 'dark' ? new THREE.Color(1.1, 1.25, 1.18) : new THREE.Color(1.75, 1.8, 1.88),
       side: THREE.DoubleSide,
     }),
   )
@@ -137,7 +137,7 @@ export function createMarbleTexture(
 }
 
 /**
- * Generates an engraved brass/charcoal border coordinate decal for the 8x8 3D chessboard rim.
+ * Generates an engraved metallic/graphite border coordinate decal for the 8x8 3D chessboard rim.
  */
 export function createBoardRimTexture(theme: VisualTheme): THREE.CanvasTexture {
   const size = 1024
@@ -146,12 +146,12 @@ export function createBoardRimTexture(theme: VisualTheme): THREE.CanvasTexture {
   canvas.height = size
   const ctx = canvas.getContext('2d')!
 
-  ctx.fillStyle = theme === 'dark' ? '#0c110e' : '#e6dfd1'
+  ctx.fillStyle = theme === 'dark' ? '#0c110e' : '#e6ebf1'
   ctx.fillRect(0, 0, size, size)
 
   // Hairline metallic border around inner playing field
   const margin = 66
-  ctx.strokeStyle = theme === 'dark' ? 'rgba(217, 167, 76, 0.58)' : 'rgba(148, 104, 24, 0.48)'
+  ctx.strokeStyle = theme === 'dark' ? 'rgba(217, 167, 76, 0.58)' : 'rgba(51, 65, 85, 0.28)'
   ctx.lineWidth = 3
   ctx.strokeRect(margin - 10, margin - 10, size - (margin - 10) * 2, size - (margin - 10) * 2)
 
@@ -161,7 +161,7 @@ export function createBoardRimTexture(theme: VisualTheme): THREE.CanvasTexture {
   const innerSpan = size - margin * 2
   const step = innerSpan / 8
 
-  ctx.fillStyle = theme === 'dark' ? 'rgba(217, 167, 76, 0.72)' : 'rgba(26, 38, 30, 0.65)'
+  ctx.fillStyle = theme === 'dark' ? 'rgba(217, 167, 76, 0.72)' : 'rgba(15, 23, 42, 0.62)'
   ctx.font = '700 22px "JetBrains Mono", monospace'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
@@ -198,9 +198,9 @@ export function createSoftShadowTexture(theme: VisualTheme): THREE.CanvasTexture
     grad.addColorStop(0.5, 'rgba(0, 0, 0, 0.52)')
     grad.addColorStop(1, 'rgba(0, 0, 0, 0)')
   } else {
-    grad.addColorStop(0, 'rgba(20, 30, 24, 0.24)')
-    grad.addColorStop(0.55, 'rgba(20, 30, 24, 0.08)')
-    grad.addColorStop(1, 'rgba(20, 30, 24, 0)')
+    grad.addColorStop(0, 'rgba(15, 23, 42, 0.18)')
+    grad.addColorStop(0.55, 'rgba(15, 23, 42, 0.06)')
+    grad.addColorStop(1, 'rgba(15, 23, 42, 0)')
   }
   ctx.fillStyle = grad
   ctx.fillRect(0, 0, size, size)

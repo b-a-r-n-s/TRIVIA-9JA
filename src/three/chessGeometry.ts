@@ -302,53 +302,67 @@ export function createThemeMaterials(theme: VisualTheme, lite = false): ThemeMat
     }
   }
 
-  // Kinetic Ceramic Daylight — honed alabaster stone & deep heritage jade ceramic
-  const lightStone = createMarbleTexture('#f2ebe0', '#d2c6b1', 'rgba(255,255,255,0.22)', 11)
-  const darkStone = createMarbleTexture('#245a43', '#49866b', 'rgba(255,255,255,0.06)', 19)
+  // Gallery White & Cool Graphite — pure Carrara marble & architectural slate-graphite
+  const lightStone = createMarbleTexture('#f5f7fa', '#cbd5e1', 'rgba(255,255,255,0.4)', 11)
+  const darkStone = createMarbleTexture('#334150', '#64748b', 'rgba(255,255,255,0.06)', 19)
 
   return {
     whitePiece: new THREE.MeshStandardMaterial({
-      color: 0xfaf6ee,
-      metalness: 0.04,
-      roughness: 0.36,
-      envMapIntensity: 1.05,
+      color: 0xffffff,
+      metalness: 0.06,
+      roughness: 0.24,
+      envMapIntensity: 1.1,
     }),
     blackPiece: new THREE.MeshStandardMaterial({
-      color: 0x164c36,
-      metalness: 0.1,
-      roughness: 0.3,
-      envMapIntensity: 1.15,
+      color: 0x1a222c,
+      metalness: 0.32,
+      roughness: 0.22,
+      envMapIntensity: 1.35,
     }),
     lightSquare: new THREE.MeshStandardMaterial({
       map: lightStone,
-      metalness: 0.02,
-      roughness: 0.5,
-      envMapIntensity: 0.85,
+      metalness: 0.03,
+      roughness: 0.34,
+      envMapIntensity: 0.9,
     }),
     darkSquare: new THREE.MeshStandardMaterial({
       map: darkStone,
-      metalness: 0.06,
-      roughness: 0.42,
-      envMapIntensity: 0.95,
+      metalness: 0.14,
+      roughness: 0.3,
+      envMapIntensity: 1.05,
     }),
     boardFrame: new THREE.MeshStandardMaterial({
-      color: 0xe6dfd0,
-      metalness: 0.03,
-      roughness: 0.48,
+      color: 0xe6ebf1,
+      metalness: 0.08,
+      roughness: 0.36,
     }),
     boardTrim: new THREE.MeshStandardMaterial({
-      color: 0xc29139,
-      metalness: 0.72,
-      roughness: 0.28,
+      color: 0xb8c4d1,
+      metalness: 0.78,
+      roughness: 0.22,
     }),
-    crystal: new THREE.MeshStandardMaterial({
-      color: 0x176e4a,
-      emissive: 0x062518,
-      emissiveIntensity: 0.12,
-      metalness: 0.2,
-      roughness: 0.24,
-      envMapIntensity: 1.25,
-    }),
+    crystal: lite
+      ? new THREE.MeshStandardMaterial({
+          color: 0x0ea66e,
+          emissive: 0x064e3b,
+          emissiveIntensity: 0.18,
+          metalness: 0.2,
+          roughness: 0.16,
+          envMapIntensity: 1.3,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          color: 0x10b981,
+          emissive: 0x047857,
+          emissiveIntensity: 0.16,
+          metalness: 0.04,
+          roughness: 0.08,
+          transmission: 0.52,
+          thickness: 1.4,
+          ior: 1.52,
+          clearcoat: 1,
+          clearcoatRoughness: 0.05,
+          envMapIntensity: 1.5,
+        }),
     textures: [lightStone, darkStone],
   }
 }

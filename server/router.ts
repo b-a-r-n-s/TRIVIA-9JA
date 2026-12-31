@@ -245,6 +245,7 @@ export async function handleApiRequest(req: IncomingMessage, res: ServerResponse
           return sendJson(res, 400, { error: 'Avatar image is too large. Please choose a smaller photo.' })
         }
         if (
+          nextAvatar.startsWith('bust:') ||
           nextAvatar.startsWith('emoji:') ||
           nextAvatar.startsWith('data:image/') ||
           nextAvatar.startsWith('https://')

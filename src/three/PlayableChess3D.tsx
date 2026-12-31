@@ -115,15 +115,15 @@ export function PlayableChess3D({
 
     scene.add(
       new THREE.HemisphereLight(
-        theme === 'dark' ? 0xdff5eb : 0xfffdf6,
-        theme === 'dark' ? 0x0b140f : 0xcfc5b2,
+        theme === 'dark' ? 0xdff5eb : 0xf8fafc,
+        theme === 'dark' ? 0x0b140f : 0xcbd5e1,
         theme === 'dark' ? 0.58 : 0.95,
       ),
     )
 
     const key = new THREE.DirectionalLight(
-      theme === 'dark' ? 0xffebbf : 0xfffaf0,
-      theme === 'dark' ? 2.15 : 1.85,
+      theme === 'dark' ? 0xffebbf : 0xffffff,
+      theme === 'dark' ? 2.15 : 1.9,
     )
     key.position.set(6, 13, 7)
     if (!lite) {
@@ -140,8 +140,8 @@ export function PlayableChess3D({
     scene.add(key)
 
     const rim = new THREE.DirectionalLight(
-      theme === 'dark' ? 0x20eb99 : 0x7bc29e,
-      theme === 'dark' ? 0.8 : 0.4,
+      theme === 'dark' ? 0x20eb99 : 0x94a3b8,
+      theme === 'dark' ? 0.8 : 0.5,
     )
     rim.position.set(-8, 6, -7)
     scene.add(rim)
@@ -236,9 +236,15 @@ export function PlayableChess3D({
     let orbitAngle = flipped ? Math.PI : 0
     let orbitPitch = preset.pitch
     let orbitRadius = preset.radius
-    let dragging = false
-    let downPos = { x: 0, y: 0 }
-    let movedDist = 0
+    // Gesture model: a press is a TAP until the pointer travels past a slop threshold
+    // (larger for touch). Only then does it become an orbit drag, so taps never rotate
+    // the board and orbit drags never trigger moves.
+    let pressed = false
+    let orbiting = false
+    let activePointerId: number | null = null
+    let startPos = { x: 0, y: 0 }
+    let lastPos = { x: 0, y: 0 }
+    let slop = 8
 
     const raycaster = new THREE.Raycaster()
     const pointer = new THREE.Vector2()
@@ -253,39 +259,61 @@ export function PlayableChess3D({
     }
 
     const onPointerDown = (e: PointerEvent) => {
-      dragging = true
-      downPos = { x: e.clientX, y: e.clientY }
-      movedDist = 0
+      if (activePointerId !== null || (e.pointerType === 'mouse' && e.button !== 0)) return
+      activePointerId = e.pointerId
+      pressed = true
+      orbiting = false
+      slop = e.pointerType === 'mouse' ? 6 : 12
+      startPos = { x: e.clientX, y: e.clientY }
+      lastPos = { ...startPos }
+      try {
+        renderer.domElement.setPointerCapture(e.pointerId)
+      } catch {}
     }
 
     const onPointerMove = (e: PointerEvent) => {
       const st = sceneStateRef.current
       if (!st) return
-      if (dragging) {
-        const dx = e.clientX - downPos.x
-        const dy = e.clientY - downPos.y
-        movedDist += Math.hypot(dx, dy)
+      if (pressed && e.pointerId === activePointerId) {
+        if (!orbiting) {
+          if (Math.hypot(e.clientX - startPos.x, e.clientY - startPos.y) < slop) return
+          orbiting = true
+          lastPos = { x: e.clientX, y: e.clientY }
+          renderer.domElement.style.cursor = 'grabbing'
+          return
+        }
+        const dx = e.clientX - lastPos.x
+        const dy = e.clientY - lastPos.y
         st.targetAngle -= dx * 0.0065
         st.targetPitch = Math.max(0.42, Math.min(1.44, st.targetPitch + dy * 0.0045))
-        downPos = { x: e.clientX, y: e.clientY }
-      } else {
+        lastPos = { x: e.clientX, y: e.clientY }
+      } else if (!pressed && e.pointerType === 'mouse') {
         const hovered = pickSquare(e)
         st.hoveredSq = hovered
         renderer.domElement.style.cursor = hovered ? 'pointer' : 'grab'
       }
     }
 
-    const onPointerUp = (e: PointerEvent) => {
-      const wasClick = dragging && movedDist < 7
-      dragging = false
-      if (!wasClick) return
+    const endPress = (e: PointerEvent, cancelled: boolean) => {
+      if (e.pointerId !== activePointerId) return
+      const wasTap = pressed && !orbiting && !cancelled
+      pressed = false
+      orbiting = false
+      activePointerId = null
+      try {
+        renderer.domElement.releasePointerCapture(e.pointerId)
+      } catch {}
+      if (!wasTap) return
       const hitSq = pickSquare(e)
       if (hitSq) clickCbRef.current(hitSq)
     }
+    const onPointerUp = (e: PointerEvent) => endPress(e, false)
+    const onPointerCancel = (e: PointerEvent) => endPress(e, true)
 
     renderer.domElement.addEventListener('pointerdown', onPointerDown)
     renderer.domElement.addEventListener('pointermove', onPointerMove)
-    window.addEventListener('pointerup', onPointerUp)
+    renderer.domElement.addEventListener('pointerup', onPointerUp)
+    renderer.domElement.addEventListener('pointercancel', onPointerCancel)
 
     const ro = new ResizeObserver(() => {
       const nw = container.clientWidth || window.innerWidth
@@ -360,7 +388,8 @@ export function PlayableChess3D({
       window.cancelAnimationFrame(raf)
       renderer.domElement.removeEventListener('pointerdown', onPointerDown)
       renderer.domElement.removeEventListener('pointermove', onPointerMove)
-      window.removeEventListener('pointerup', onPointerUp)
+      renderer.domElement.removeEventListener('pointerup', onPointerUp)
+      renderer.domElement.removeEventListener('pointercancel', onPointerCancel)
       ro.disconnect()
 
       envMap.dispose()

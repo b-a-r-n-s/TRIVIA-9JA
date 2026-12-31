@@ -1,13 +1,8 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
-import { Brain, Compass, Crown, Moon, Sparkles, Sun, Trophy, Volume2, VolumeX } from 'lucide-react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { Brain, Compass, Crown, Moon, Sun, Trophy, Volume2, VolumeX } from 'lucide-react'
 import { api, type ActivePlayer, type SessionBundle, type TriviaMode } from './lib/api'
 import { isSoundEnabled, setSoundEnabled, sfx } from './lib/sound'
-import {
-  detectOptimalTier,
-  nextRenderTier,
-  saveRenderTier,
-  type RenderTier,
-} from './three/deviceTier'
+import { detectOptimalTier, type RenderTier } from './three/deviceTier'
 import { ErrorBoundary3D } from './three/ErrorBoundary3D'
 import { ArenaHome } from './components/ArenaHome'
 import { TriviaHub } from './components/TriviaHub'
@@ -29,13 +24,22 @@ type ActiveTriviaView =
   | { kind: 'play'; mode: TriviaMode; level: number | null }
   | { kind: 'friend'; inviteCode?: string | null }
 
+type NavHistoryState = {
+  trivia9jaNav: true
+  section: NavSection
+  triviaView: ActiveTriviaView
+  chessInMatch: boolean
+  showProfile: boolean
+  authModal: 'register' | 'login' | null
+}
+
 const FALLBACK_SESSION: SessionBundle = {
   user: { id: 'local-preview', email: null, is_guest: true },
   profile: {
     user_id: 'local-preview',
     display_name: 'NaijaPlayer',
     username: null,
-    avatar_url: 'emoji:eagle',
+    avatar_url: 'bust:slate',
     age: null,
     bio: '',
     theme: 'dark',
@@ -55,10 +59,15 @@ const FALLBACK_SESSION: SessionBundle = {
   },
 }
 
-const TIER_LABEL: Record<RenderTier, string> = {
-  high: '3D',
-  lite: 'LITE',
-  css: '2D',
+function makeNavState(partial: Partial<Omit<NavHistoryState, 'trivia9jaNav'>> = {}): NavHistoryState {
+  return {
+    trivia9jaNav: true,
+    section: partial.section ?? 'arena',
+    triviaView: partial.triviaView ?? { kind: 'hub' },
+    chessInMatch: partial.chessInMatch ?? false,
+    showProfile: partial.showProfile ?? false,
+    authModal: partial.authModal ?? null,
+  }
 }
 
 export default function App() {
@@ -66,7 +75,7 @@ export default function App() {
   const [theme, setTheme] = useState<'dark' | 'light'>(() =>
     (localStorage.getItem('trivia9ja.theme') as 'dark' | 'light') || 'dark',
   )
-  const [renderTier, setRenderTier] = useState<RenderTier>(() => detectOptimalTier())
+  const [renderTier] = useState<RenderTier>(() => detectOptimalTier())
   const [soundOn, setSoundOn] = useState(() => isSoundEnabled())
   const [section, setSection] = useState<NavSection>('arena')
   const [triviaView, setTriviaView] = useState<ActiveTriviaView>({ kind: 'hub' })
@@ -76,9 +85,14 @@ export default function App() {
   const [chessTargetUser, setChessTargetUser] = useState<string | null>(null)
   const [chessQuickMatch, setChessQuickMatch] = useState(false)
   const [chessInMatch, setChessInMatch] = useState(false)
+  const [exitMatchSignal, setExitMatchSignal] = useState(0)
 
   const [showProfile, setShowProfile] = useState(false)
   const [authModal, setAuthModal] = useState<'register' | 'login' | null>(null)
+
+  const navRef = useRef<NavHistoryState>(makeNavState())
+  navRef.current = makeNavState({ section, triviaView, chessInMatch, showProfile, authModal })
+  const isPoppingRef = useRef(false)
 
   const refreshSession = useCallback(async () => {
     try {
@@ -90,20 +104,78 @@ export default function App() {
     } catch {}
   }, [])
 
+  const pushNav = useCallback((next: NavHistoryState) => {
+    const cur = navRef.current
+    const same =
+      cur.section === next.section &&
+      cur.chessInMatch === next.chessInMatch &&
+      cur.showProfile === next.showProfile &&
+      cur.authModal === next.authModal &&
+      cur.triviaView.kind === next.triviaView.kind &&
+      (cur.triviaView.kind !== 'play' ||
+        (next.triviaView.kind === 'play' &&
+          cur.triviaView.mode === next.triviaView.mode &&
+          cur.triviaView.level === next.triviaView.level))
+    if (!same) {
+      window.history.pushState(next, '')
+    }
+    navRef.current = next
+  }, [])
+
   useEffect(() => {
     void refreshSession()
     const params = new URLSearchParams(window.location.search)
     const chessCode = params.get('chess')
     const triviaCode = params.get('trivia')
+    const baseHome = makeNavState({ section: 'arena' })
+    window.history.replaceState(baseHome, '', window.location.pathname)
+
     if (chessCode) {
+      const next = makeNavState({ section: 'chess' })
       setSection('chess')
       setChessInviteCode(chessCode.toUpperCase())
-      window.history.replaceState({}, '', window.location.pathname)
+      window.history.pushState(next, '')
+      navRef.current = next
     } else if (triviaCode) {
+      const tv: ActiveTriviaView = { kind: 'friend', inviteCode: triviaCode.toUpperCase() }
+      const next = makeNavState({ section: 'trivia', triviaView: tv })
       setSection('trivia')
-      setTriviaView({ kind: 'friend', inviteCode: triviaCode.toUpperCase() })
-      window.history.replaceState({}, '', window.location.pathname)
+      setTriviaView(tv)
+      window.history.pushState(next, '')
+      navRef.current = next
     }
+  }, [refreshSession])
+
+  // Browser & mobile hardware Back button steps backward through in-app views instead of closing the site
+  useEffect(() => {
+    const handlePopState = (e: PopStateEvent) => {
+      const incoming = e.state as NavHistoryState | null
+      const target = incoming?.trivia9jaNav ? incoming : makeNavState({ section: 'arena' })
+      const wasInChessMatch = navRef.current.chessInMatch
+      const wasInTriviaPlay = navRef.current.triviaView.kind !== 'hub'
+
+      isPoppingRef.current = true
+      if (wasInChessMatch && !target.chessInMatch) {
+        setExitMatchSignal(s => s + 1)
+      }
+      if (wasInTriviaPlay && target.triviaView.kind === 'hub') {
+        void refreshSession()
+      }
+
+      setSection(target.section)
+      setTriviaView(target.triviaView)
+      setChessInMatch(target.chessInMatch)
+      setShowProfile(target.showProfile)
+      setAuthModal(target.authModal)
+      navRef.current = target
+
+      window.setTimeout(() => {
+        isPoppingRef.current = false
+      }, 0)
+    }
+
+    window.addEventListener('popstate', handlePopState)
+    return () => window.removeEventListener('popstate', handlePopState)
   }, [refreshSession])
 
   useEffect(() => {
@@ -139,13 +211,6 @@ export default function App() {
     void api.updateProfile({ theme: next }).catch(() => {})
   }
 
-  const cycleRenderTier = () => {
-    const next = nextRenderTier(renderTier)
-    setRenderTier(next)
-    saveRenderTier(next)
-    sfx.click()
-  }
-
   const toggleSound = () => {
     const next = !soundOn
     setSoundOn(next)
@@ -153,12 +218,118 @@ export default function App() {
     if (next) sfx.click()
   }
 
-  const openSection = (next: NavSection) => {
-    sfx.click()
-    setSection(next)
-    if (next === 'trivia') setTriviaView({ kind: 'hub' })
-    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
-  }
+  const openSection = useCallback(
+    (next: NavSection) => {
+      sfx.click()
+      const nextTv: ActiveTriviaView = next === 'trivia' ? { kind: 'hub' } : triviaView
+      const nextState = makeNavState({
+        section: next,
+        triviaView: nextTv,
+        chessInMatch: false,
+        showProfile: false,
+        authModal: null,
+      })
+      if (navRef.current.chessInMatch) {
+        setExitMatchSignal(s => s + 1)
+      }
+      pushNav(nextState)
+      setSection(next)
+      if (next === 'trivia') setTriviaView({ kind: 'hub' })
+      setChessInMatch(false)
+      setShowProfile(false)
+      setAuthModal(null)
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
+    },
+    [pushNav, triviaView],
+  )
+
+  const openTriviaView = useCallback(
+    (nextTv: ActiveTriviaView) => {
+      const nextState = makeNavState({
+        section: 'trivia',
+        triviaView: nextTv,
+        chessInMatch: false,
+        showProfile: false,
+        authModal: null,
+      })
+      pushNav(nextState)
+      setSection('trivia')
+      setTriviaView(nextTv)
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
+    },
+    [pushNav],
+  )
+
+  const exitTriviaView = useCallback(() => {
+    const st = window.history.state as NavHistoryState | null
+    if (st?.trivia9jaNav && st.triviaView?.kind !== 'hub') {
+      window.history.back()
+    } else {
+      setTriviaView({ kind: 'hub' })
+      void refreshSession()
+    }
+  }, [refreshSession])
+
+  const openProfile = useCallback(() => {
+    const nextState = makeNavState({ ...navRef.current, showProfile: true, authModal: null })
+    pushNav(nextState)
+    setShowProfile(true)
+    setAuthModal(null)
+  }, [pushNav])
+
+  const closeProfile = useCallback(() => {
+    const st = window.history.state as NavHistoryState | null
+    if (st?.trivia9jaNav && st.showProfile) {
+      window.history.back()
+    } else {
+      setShowProfile(false)
+    }
+  }, [])
+
+  const openAuth = useCallback(
+    (mode: 'register' | 'login', replaceCurrent = false) => {
+      const nextState = makeNavState({ ...navRef.current, showProfile: false, authModal: mode })
+      if (replaceCurrent) {
+        window.history.replaceState(nextState, '')
+        navRef.current = nextState
+      } else {
+        pushNav(nextState)
+      }
+      setShowProfile(false)
+      setAuthModal(mode)
+    },
+    [pushNav],
+  )
+
+  const closeAuth = useCallback(() => {
+    const st = window.history.state as NavHistoryState | null
+    if (st?.trivia9jaNav && st.authModal) {
+      window.history.back()
+    } else {
+      setAuthModal(null)
+    }
+  }, [])
+
+  const handleChessInMatchChange = useCallback(
+    (inMatch: boolean) => {
+      if (isPoppingRef.current) {
+        setChessInMatch(inMatch)
+        return
+      }
+      if (inMatch && !navRef.current.chessInMatch) {
+        const nextState = makeNavState({ ...navRef.current, section: 'chess', chessInMatch: true })
+        pushNav(nextState)
+        setChessInMatch(true)
+      } else if (!inMatch && navRef.current.chessInMatch) {
+        setChessInMatch(false)
+        const st = window.history.state as NavHistoryState | null
+        if (st?.trivia9jaNav && st.chessInMatch) {
+          window.history.back()
+        }
+      }
+    },
+    [pushNav],
+  )
 
   const inActiveChess = section === 'chess' && chessInMatch
   const inActiveTrivia = section === 'trivia' && triviaView.kind !== 'hub'
@@ -232,16 +403,6 @@ export default function App() {
           </nav>
 
           <div className="header-utils">
-            <button
-              type="button"
-              className="tier-pill"
-              onClick={cycleRenderTier}
-              title="Adaptive graphics quality: click to cycle 3D / Lite / 2D"
-            >
-              <Sparkles size={12} color="var(--emerald-hi)" />
-              {TIER_LABEL[renderTier]}
-            </button>
-
             <div className="coin-pill" title="Coins balance">
               <span className="coin-dot" aria-hidden="true" />
               {session.progress.coins}
@@ -260,13 +421,18 @@ export default function App() {
               type="button"
               className="icon-btn"
               onClick={toggleTheme}
-              aria-label="Switch between Spatial Obsidian Dark and Kinetic Ceramic Light"
-              title={theme === 'dark' ? 'Switch to Ceramic Daylight' : 'Switch to Spatial Obsidian'}
+              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              title={theme === 'dark' ? 'Light theme' : 'Dark theme'}
             >
               {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
             </button>
 
-            <button type="button" className="profile-chip" onClick={() => setShowProfile(true)}>
+            <button
+              type="button"
+              className="profile-chip"
+              onClick={openProfile}
+              aria-label="Open profile"
+            >
               <span className="avatar-circle">{renderAvatar(session.profile.avatar_url)}</span>
               <span className="profile-chip-name">{session.profile.display_name}</span>
             </button>
@@ -282,21 +448,17 @@ export default function App() {
             theme={theme}
             tier={renderTier}
             activePlayers={activePlayers}
-            onStartSolo={() => {
-              setSection('trivia')
-              setTriviaView({ kind: 'play', mode: 'solo', level: Math.min(session.progress.current_level, 10) })
-              window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
-            }}
+            onStartSolo={() =>
+              openTriviaView({ kind: 'play', mode: 'solo', level: Math.min(session.progress.current_level, 10) })
+            }
             onGoChess={() => openSection('chess')}
             onQuickMatchChess={() => {
-              setSection('chess')
               setChessQuickMatch(true)
-              window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
+              openSection('chess')
             }}
             onChallengePlayer={uid => {
-              setSection('chess')
               setChessTargetUser(uid)
-              window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
+              openSection('chess')
             }}
           />
         )}
@@ -304,18 +466,9 @@ export default function App() {
         {section === 'trivia' && triviaView.kind === 'hub' && (
           <TriviaHub
             session={session}
-            onPlaySoloLevel={lvl => {
-              setTriviaView({ kind: 'play', mode: 'solo', level: lvl })
-              window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
-            }}
-            onPlayCommunity={() => {
-              setTriviaView({ kind: 'play', mode: 'community', level: null })
-              window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
-            }}
-            onPlayFriend={() => {
-              setTriviaView({ kind: 'friend' })
-              window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
-            }}
+            onPlaySoloLevel={lvl => openTriviaView({ kind: 'play', mode: 'solo', level: lvl })}
+            onPlayCommunity={() => openTriviaView({ kind: 'play', mode: 'community', level: null })}
+            onPlayFriend={() => openTriviaView({ kind: 'friend' })}
           />
         )}
 
@@ -327,11 +480,8 @@ export default function App() {
             isGuest={session.user.is_guest}
             onCoinsChange={updateCoins}
             onSessionRefresh={() => void refreshSession()}
-            onPromptSaveAccount={() => setAuthModal('register')}
-            onExit={() => {
-              setTriviaView({ kind: 'hub' })
-              void refreshSession()
-            }}
+            onPromptSaveAccount={() => openAuth('register')}
+            onExit={exitTriviaView}
           />
         )}
 
@@ -340,10 +490,7 @@ export default function App() {
             userId={session.user.id}
             initialCode={triviaView.inviteCode}
             onCoinsChange={updateCoins}
-            onExit={() => {
-              setTriviaView({ kind: 'hub' })
-              void refreshSession()
-            }}
+            onExit={exitTriviaView}
           />
         )}
 
@@ -355,6 +502,7 @@ export default function App() {
             initialInviteCode={chessInviteCode}
             initialTargetUserId={chessTargetUser}
             autoQuickMatch={chessQuickMatch}
+            exitMatchSignal={exitMatchSignal}
             onClearAutoActions={() => {
               setChessInviteCode(null)
               setChessTargetUser(null)
@@ -362,17 +510,14 @@ export default function App() {
             }}
             onCoinsChange={updateCoins}
             onSessionRefresh={() => void refreshSession()}
-            onInMatchChange={setChessInMatch}
+            onInMatchChange={handleChessInMatchChange}
           />
         )}
 
         {section === 'rankings' && (
           <RankingsView
             currentUserId={session.user.id}
-            onStartCommunity={() => {
-              setSection('trivia')
-              setTriviaView({ kind: 'play', mode: 'community', level: null })
-            }}
+            onStartCommunity={() => openTriviaView({ kind: 'play', mode: 'community', level: null })}
             onStartChess={() => openSection('chess')}
           />
         )}
@@ -421,12 +566,9 @@ export default function App() {
       {showProfile && (
         <ProfileModal
           session={session}
-          onClose={() => setShowProfile(false)}
+          onClose={closeProfile}
           onUpdateSession={next => setSession(next)}
-          onOpenAuth={mode => {
-            setShowProfile(false)
-            setAuthModal(mode)
-          }}
+          onOpenAuth={mode => openAuth(mode, true)}
         />
       )}
 
@@ -434,10 +576,10 @@ export default function App() {
         <AuthModal
           initialMode={authModal}
           currentName={session.profile.display_name}
-          onClose={() => setAuthModal(null)}
+          onClose={closeAuth}
           onAuthenticated={bundle => {
             setSession(bundle)
-            setAuthModal(null)
+            closeAuth()
           }}
         />
       )}

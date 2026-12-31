@@ -1,26 +1,54 @@
 import type { ReactNode } from 'react'
 
-export const AVATARS: Array<{ id: string; emoji: string; label: string }> = [
-  { id: 'eagle', emoji: '🦅', label: 'Naija Eagle' },
-  { id: 'lion', emoji: '🦁', label: 'Savanna Lion' },
-  { id: 'crown', emoji: '👑', label: 'Oba Crown' },
-  { id: 'drum', emoji: '🪘', label: 'Talking Drum' },
-  { id: 'knight', emoji: '♞', label: 'Grandmaster' },
-  { id: 'star', emoji: '⭐', label: 'Golden Star' },
-  { id: 'fire', emoji: '🔥', label: 'Arena Flame' },
-  { id: 'gem', emoji: '💎', label: 'Naija Gem' },
+export const AVATARS: Array<{ id: string; label: string; bg: string; fg: string }> = [
+  { id: 'slate', label: 'Graphite', bg: 'rgba(148, 163, 184, 0.16)', fg: 'currentColor' },
+  { id: 'emerald', label: 'Emerald', bg: 'rgba(16, 185, 129, 0.18)', fg: '#24d68c' },
+  { id: 'gold', label: 'Gold', bg: 'rgba(217, 167, 76, 0.18)', fg: '#e5ba6c' },
+  { id: 'obsidian', label: 'Obsidian', bg: 'rgba(15, 23, 42, 0.55)', fg: '#e2e8f0' },
+  { id: 'steel', label: 'Steel', bg: 'rgba(71, 85, 105, 0.25)', fg: '#cbd5e1' },
+  { id: 'pine', label: 'Pine', bg: 'rgba(14, 126, 80, 0.24)', fg: '#6ee7b7' },
 ]
 
+/** Standard minimalist human bust silhouette SVG */
+export function HumanBustSvg({ color = 'currentColor' }: { color?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="62%"
+      height="62%"
+      fill={color}
+      aria-hidden="true"
+      style={{ display: 'block' }}
+    >
+      <circle cx="12" cy="8.2" r="4" />
+      <path d="M4.2 20.4c.5-3.8 3.6-6.4 7.8-6.4s7.3 2.6 7.8 6.4a.8.8 0 0 1-.8.9H5a.8.8 0 0 1-.8-.9Z" />
+    </svg>
+  )
+}
+
 export function renderAvatar(avatarUrl?: string | null): ReactNode {
-  if (!avatarUrl) return '🦅'
-  if (avatarUrl.startsWith('emoji:')) {
-    const id = avatarUrl.slice(6)
-    return AVATARS.find(a => a.id === id)?.emoji ?? '🦅'
-  }
-  if (avatarUrl.startsWith('data:image/') || avatarUrl.startsWith('https://')) {
+  if (avatarUrl && (avatarUrl.startsWith('data:image/') || avatarUrl.startsWith('https://'))) {
     return <img src={avatarUrl} alt="" />
   }
-  return '🦅'
+  const presetId = avatarUrl?.startsWith('bust:') ? avatarUrl.slice(5) : null
+  const preset = presetId ? AVATARS.find(a => a.id === presetId) : null
+  if (preset) {
+    return (
+      <span
+        style={{
+          width: '100%',
+          height: '100%',
+          display: 'grid',
+          placeItems: 'center',
+          background: preset.bg,
+          color: preset.fg,
+        }}
+      >
+        <HumanBustSvg color={preset.fg} />
+      </span>
+    )
+  }
+  return <HumanBustSvg />
 }
 
 /**
