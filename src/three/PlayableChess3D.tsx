@@ -8,10 +8,23 @@ import {
   type PieceType,
   type VisualTheme,
 } from './chessGeometry'
+import {
+  createBoardRimTexture,
+  createSoftShadowTexture,
+  createStudioEnvironment,
+} from './studioEnv'
 import type { RenderTier } from './deviceTier'
+
+export type CameraPreset = 'iso' | 'cinematic' | 'top'
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']
 const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1']
+
+const PRESET_PARAMS: Record<CameraPreset, { pitch: number; radius: number }> = {
+  iso: { pitch: 0.9, radius: 15.6 },
+  cinematic: { pitch: 0.58, radius: 14.2 },
+  top: { pitch: 1.38, radius: 15.4 },
+}
 
 function squareToWorld(sq: string): [number, number] {
   const f = FILES.indexOf(sq[0])
@@ -20,15 +33,19 @@ function squareToWorld(sq: string): [number, number] {
 }
 
 /**
- * True playable 3D Isometric Chessboard powered by procedural Three.js + raycasting.
- * Supports click/tap piece selection, glowing 3D legal move indicators, last-move highlights,
- * crimson check halo, smooth arc-lift piece motion, board flip, and gentle drag orbit.
+ * Full-Viewport Playable 3D Marble & Brushed-Gold Chessboard:
+ * - Procedural HDR Studio softbox reflections
+ * - Veined Nero Marquina obsidian / Carrara ivory stone (Dark) or Alabaster / Heritage Jade (Light)
+ * - Engraved A-H / 1-8 rim coordinates
+ * - Hover elevation & smooth selected piece levitation (+0.42) with glowing aura
+ * - 3 smooth Camera Presets (Isometric / Cinematic / Top 3D) + drag orbit
  */
 export function PlayableChess3D({
   fen,
   theme,
   tier,
   flipped,
+  cameraPreset,
   selectedSq,
   legalTargets,
   lastMove,
@@ -39,6 +56,7 @@ export function PlayableChess3D({
   theme: VisualTheme
   tier: RenderTier
   flipped: boolean
+  cameraPreset: CameraPreset
   selectedSq: Square | null
   legalTargets: Map<Square, boolean>
   lastMove: { from: string; to: string } | null
@@ -49,7 +67,6 @@ export function PlayableChess3D({
   const clickCbRef = useRef(onSquareClick)
   clickCbRef.current = onSquareClick
 
-  // Mutable scene handles so FEN/selection updates don't tear down the WebGL context!
   const sceneStateRef = useRef<{
     pieceGroup: THREE.Group
     overlayGroup: THREE.Group
@@ -58,30 +75,33 @@ export function PlayableChess3D({
     lite: boolean
     flipped: boolean
     targetAngle: number
+    targetPitch: number
+    targetRadius: number
+    selectedSq: Square | null
+    hoveredSq: Square | null
     pieceMap: Map<string, THREE.Mesh>
     anims: Array<{ mesh: THREE.Mesh; from: THREE.Vector3; to: THREE.Vector3; t: number }>
   } | null>(null)
 
-  // Initialize WebGL board once per theme / tier
   useEffect(() => {
     const container = hostRef.current
     if (!container) return
 
     const lite = tier === 'lite'
     const scene = new THREE.Scene()
-    const w = container.clientWidth || 560
-    const h = container.clientHeight || 560
+    const w = container.clientWidth || window.innerWidth
+    const h = container.clientHeight || window.innerHeight
 
-    const camera = new THREE.PerspectiveCamera(36, w / h, 0.1, 100)
+    const camera = new THREE.PerspectiveCamera(34, w / h, 0.1, 100)
     const renderer = new THREE.WebGLRenderer({
       antialias: !lite,
       alpha: true,
       powerPreference: lite ? 'low-power' : 'high-performance',
     })
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, lite ? 1.15 : 2))
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, lite ? 1.25 : 2))
     renderer.setSize(w, h)
     renderer.toneMapping = THREE.ACESFilmicToneMapping
-    renderer.toneMappingExposure = theme === 'dark' ? 1.18 : 1.06
+    renderer.toneMappingExposure = theme === 'dark' ? 1.22 : 1.05
     if (!lite) {
       renderer.shadowMap.enabled = true
       renderer.shadowMap.type = THREE.PCFSoftShadowMap
@@ -89,55 +109,100 @@ export function PlayableChess3D({
     container.innerHTML = ''
     container.appendChild(renderer.domElement)
 
-    // Lighting
-    scene.add(new THREE.AmbientLight(theme === 'dark' ? 0xe0f2ea : 0xfffaf0, theme === 'dark' ? 0.72 : 1.3))
+    // HDR Studio Softbox Reflections
+    const envMap = createStudioEnvironment(renderer, theme)
+    scene.environment = envMap
 
-    const key = new THREE.DirectionalLight(theme === 'dark' ? 0xffebb8 : 0xfffaf0, theme === 'dark' ? 2.0 : 1.8)
-    key.position.set(5, 13, 6)
+    scene.add(
+      new THREE.HemisphereLight(
+        theme === 'dark' ? 0xdff5eb : 0xfffdf6,
+        theme === 'dark' ? 0x0b140f : 0xcfc5b2,
+        theme === 'dark' ? 0.58 : 0.95,
+      ),
+    )
+
+    const key = new THREE.DirectionalLight(
+      theme === 'dark' ? 0xffebbf : 0xfffaf0,
+      theme === 'dark' ? 2.15 : 1.85,
+    )
+    key.position.set(6, 13, 7)
     if (!lite) {
       key.castShadow = true
       key.shadow.mapSize.set(1024, 1024)
       key.shadow.camera.near = 2
-      key.shadow.camera.far = 30
-      key.shadow.camera.left = -6
-      key.shadow.camera.right = 6
-      key.shadow.camera.top = 6
-      key.shadow.camera.bottom = -6
+      key.shadow.camera.far = 32
+      key.shadow.camera.left = -6.2
+      key.shadow.camera.right = 6.2
+      key.shadow.camera.top = 6.2
+      key.shadow.camera.bottom = -6.2
       key.shadow.bias = -0.0005
     }
     scene.add(key)
 
-    const fill = new THREE.DirectionalLight(theme === 'dark' ? 0x22d18c : 0xa3d4bc, theme === 'dark' ? 0.7 : 0.45)
-    fill.position.set(-7, 6, -6)
-    scene.add(fill)
+    const rim = new THREE.DirectionalLight(
+      theme === 'dark' ? 0x20eb99 : 0x7bc29e,
+      theme === 'dark' ? 0.8 : 0.4,
+    )
+    rim.position.set(-8, 6, -7)
+    scene.add(rim)
 
     const mats = createThemeMaterials(theme, lite)
     const geoms = getPieceGeometries(lite)
+    const rimTex = createBoardRimTexture(theme)
+    const shadowTex = createSoftShadowTexture(theme)
 
-    // Board plinth & trim
-    const frameGeo = new THREE.BoxGeometry(8.72, 0.44, 8.72)
-    const frame = new THREE.Mesh(frameGeo, mats.boardFrame)
-    frame.position.y = -0.25
+    // Grounded soft shadow plane beneath board
+    const shadowGeo = new THREE.PlaneGeometry(13.5, 13.5)
+    const shadowMat = new THREE.MeshBasicMaterial({
+      map: shadowTex,
+      transparent: true,
+      depthWrite: false,
+      opacity: theme === 'dark' ? 0.88 : 0.65,
+    })
+    const shadowMesh = new THREE.Mesh(shadowGeo, shadowMat)
+    shadowMesh.rotation.x = -Math.PI / 2
+    shadowMesh.position.y = -0.58
+    scene.add(shadowMesh)
+
+    // Sculpted board plinth with engraved coordinates on top face
+    const rimTopMat = new THREE.MeshStandardMaterial({
+      map: rimTex,
+      metalness: theme === 'dark' ? 0.35 : 0.04,
+      roughness: theme === 'dark' ? 0.28 : 0.52,
+      envMapIntensity: 1.0,
+    })
+    const frameGeo = new THREE.BoxGeometry(9.2, 0.48, 9.2)
+    const frameMats = [
+      mats.boardFrame,
+      mats.boardFrame,
+      rimTopMat,
+      mats.boardFrame,
+      mats.boardFrame,
+      mats.boardFrame,
+    ]
+    const frame = new THREE.Mesh(frameGeo, frameMats)
+    frame.position.y = -0.24
     if (!lite) {
       frame.receiveShadow = true
       frame.castShadow = true
     }
     scene.add(frame)
 
-    const trimGeo = new THREE.BoxGeometry(8.18, 0.05, 8.18)
+    // Metallic brass trim collar framing the 8x8 stone grid
+    const trimGeo = new THREE.BoxGeometry(8.14, 0.045, 8.14)
     const trim = new THREE.Mesh(trimGeo, mats.boardTrim)
-    trim.position.y = -0.01
+    trim.position.y = 0.005
     scene.add(trim)
 
-    // 64 raycastable squares
-    const sqGeo = new THREE.BoxGeometry(0.985, 0.08, 0.985)
+    // 64 veined marble squares
+    const sqGeo = new THREE.BoxGeometry(0.985, 0.075, 0.985)
     const squareMeshes: THREE.Mesh[] = []
     for (let r = 0; r < 8; r++) {
       for (let c = 0; c < 8; c++) {
         const sqName = `${FILES[c]}${RANKS[r]}`
         const isDark = (r + c) % 2 === 1
         const sqMesh = new THREE.Mesh(sqGeo, isDark ? mats.darkSquare : mats.lightSquare)
-        sqMesh.position.set(c - 3.5, 0.0, r - 3.5)
+        sqMesh.position.set(c - 3.5, 0.015, r - 3.5)
         sqMesh.userData.square = sqName
         if (!lite) sqMesh.receiveShadow = true
         scene.add(sqMesh)
@@ -151,6 +216,7 @@ export function PlayableChess3D({
     const pieceGroup = new THREE.Group()
     scene.add(pieceGroup)
 
+    const preset = PRESET_PARAMS[cameraPreset]
     sceneStateRef.current = {
       pieceGroup,
       overlayGroup,
@@ -159,19 +225,32 @@ export function PlayableChess3D({
       lite,
       flipped,
       targetAngle: flipped ? Math.PI : 0,
+      targetPitch: preset.pitch,
+      targetRadius: preset.radius,
+      selectedSq,
+      hoveredSq: null,
       pieceMap: new Map(),
       anims: [],
     }
 
-    // Camera orbit + click raycasting
     let orbitAngle = flipped ? Math.PI : 0
-    let orbitPitch = 0.92 // ~52° elevated isometric view — great readability!
+    let orbitPitch = preset.pitch
+    let orbitRadius = preset.radius
     let dragging = false
     let downPos = { x: 0, y: 0 }
     let movedDist = 0
 
     const raycaster = new THREE.Raycaster()
     const pointer = new THREE.Vector2()
+
+    const pickSquare = (e: PointerEvent): Square | null => {
+      const rect = renderer.domElement.getBoundingClientRect()
+      pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1
+      pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1
+      raycaster.setFromCamera(pointer, camera)
+      const hits = raycaster.intersectObjects([...pieceGroup.children, ...squareMeshes], false)
+      return (hits[0]?.object?.userData?.square as Square | undefined) ?? null
+    }
 
     const onPointerDown = (e: PointerEvent) => {
       dragging = true
@@ -180,39 +259,37 @@ export function PlayableChess3D({
     }
 
     const onPointerMove = (e: PointerEvent) => {
-      if (!dragging || !sceneStateRef.current) return
-      const dx = e.clientX - downPos.x
-      const dy = e.clientY - downPos.y
-      movedDist += Math.hypot(dx, dy)
-      sceneStateRef.current.targetAngle -= dx * 0.0065
-      orbitPitch = Math.max(0.55, Math.min(1.42, orbitPitch + dy * 0.0045))
-      downPos = { x: e.clientX, y: e.clientY }
+      const st = sceneStateRef.current
+      if (!st) return
+      if (dragging) {
+        const dx = e.clientX - downPos.x
+        const dy = e.clientY - downPos.y
+        movedDist += Math.hypot(dx, dy)
+        st.targetAngle -= dx * 0.0065
+        st.targetPitch = Math.max(0.42, Math.min(1.44, st.targetPitch + dy * 0.0045))
+        downPos = { x: e.clientX, y: e.clientY }
+      } else {
+        const hovered = pickSquare(e)
+        st.hoveredSq = hovered
+        renderer.domElement.style.cursor = hovered ? 'pointer' : 'grab'
+      }
     }
 
     const onPointerUp = (e: PointerEvent) => {
       const wasClick = dragging && movedDist < 7
       dragging = false
       if (!wasClick) return
-
-      const rect = renderer.domElement.getBoundingClientRect()
-      pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1
-      pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1
-      raycaster.setFromCamera(pointer, camera)
-
-      // Check both pieces and squares so clicking the top of a tall King selects its square!
-      const targets = [...pieceGroup.children, ...squareMeshes]
-      const hits = raycaster.intersectObjects(targets, false)
-      const hitSq = hits[0]?.object?.userData?.square as Square | undefined
+      const hitSq = pickSquare(e)
       if (hitSq) clickCbRef.current(hitSq)
     }
 
     renderer.domElement.addEventListener('pointerdown', onPointerDown)
-    window.addEventListener('pointermove', onPointerMove)
+    renderer.domElement.addEventListener('pointermove', onPointerMove)
     window.addEventListener('pointerup', onPointerUp)
 
     const ro = new ResizeObserver(() => {
-      const nw = container.clientWidth || 560
-      const nh = container.clientHeight || 560
+      const nw = container.clientWidth || window.innerWidth
+      const nh = container.clientHeight || window.innerHeight
       camera.aspect = nw / nh
       camera.updateProjectionMatrix()
       renderer.setSize(nw, nh)
@@ -228,29 +305,46 @@ export function PlayableChess3D({
       const st = sceneStateRef.current
       if (!st) return
 
-      // Smoothly interpolate camera orbit angle
       let diff = st.targetAngle - orbitAngle
       while (diff > Math.PI) diff -= Math.PI * 2
       while (diff < -Math.PI) diff += Math.PI * 2
       orbitAngle += diff * 0.1
+      orbitPitch += (st.targetPitch - orbitPitch) * 0.1
+      orbitRadius += (st.targetRadius - orbitRadius) * 0.1
 
-      const radius = 15.6
+      // Keep board slightly centered-left on wide desktop to leave clean space for the right move tape
+      const wideOffset = renderer.domElement.clientWidth > 1060 ? 0.65 : 0
       camera.position.set(
-        Math.sin(orbitAngle) * Math.cos(orbitPitch) * radius,
-        Math.sin(orbitPitch) * radius,
-        Math.cos(orbitAngle) * Math.cos(orbitPitch) * radius,
+        Math.sin(orbitAngle) * Math.cos(orbitPitch) * orbitRadius + wideOffset,
+        Math.sin(orbitPitch) * orbitRadius,
+        Math.cos(orbitAngle) * Math.cos(orbitPitch) * orbitRadius,
       )
-      camera.lookAt(0, 0.1, 0)
+      camera.lookAt(wideOffset, 0.12, 0)
 
-      // Animate piece arc-lift movements
+      // Smooth arc-lift move animations
+      const animatedMeshes = new Set<THREE.Mesh>()
       for (let i = st.anims.length - 1; i >= 0; i--) {
         const a = st.anims[i]
+        animatedMeshes.add(a.mesh)
         a.t = Math.min(1, a.t + dt * 5.2)
         const ease = 1 - Math.pow(1 - a.t, 3)
         a.mesh.position.lerpVectors(a.from, a.to, ease)
-        a.mesh.position.y += Math.sin(ease * Math.PI) * 0.65
+        a.mesh.position.y += Math.sin(ease * Math.PI) * 0.72
         if (a.t >= 1) st.anims.splice(i, 1)
       }
+
+      // Smooth hover & selection piece levitation
+      const t = clock.elapsedTime
+      st.pieceMap.forEach((mesh, sq) => {
+        if (animatedMeshes.has(mesh)) return
+        const targetY =
+          st.selectedSq === sq
+            ? 0.42 + Math.sin(t * 4.5) * 0.04
+            : st.hoveredSq === sq
+              ? 0.14
+              : 0.055
+        mesh.position.y += (targetY - mesh.position.y) * 0.18
+      })
 
       renderer.render(scene, camera)
     }
@@ -259,9 +353,16 @@ export function PlayableChess3D({
     return () => {
       window.cancelAnimationFrame(raf)
       renderer.domElement.removeEventListener('pointerdown', onPointerDown)
-      window.removeEventListener('pointermove', onPointerMove)
+      renderer.domElement.removeEventListener('pointermove', onPointerMove)
       window.removeEventListener('pointerup', onPointerUp)
       ro.disconnect()
+
+      envMap.dispose()
+      rimTex.dispose()
+      rimTopMat.dispose()
+      shadowTex.dispose()
+      shadowGeo.dispose()
+      shadowMat.dispose()
       frameGeo.dispose()
       trimGeo.dispose()
       sqGeo.dispose()
@@ -274,15 +375,23 @@ export function PlayableChess3D({
     }
   }, [theme, tier])
 
-  // Flip camera smoothly when flipped prop changes
+  // Respond to board flip & camera preset changes smoothly
   useEffect(() => {
     const st = sceneStateRef.current
     if (!st) return
     st.flipped = flipped
     st.targetAngle = flipped ? Math.PI : 0
-  }, [flipped])
+    const p = PRESET_PARAMS[cameraPreset]
+    st.targetPitch = p.pitch
+    st.targetRadius = p.radius
+  }, [flipped, cameraPreset])
 
-  // Synchronize 3D pieces with FEN
+  // Sync selected square for levitation
+  useEffect(() => {
+    if (sceneStateRef.current) sceneStateRef.current.selectedSq = selectedSq
+  }, [selectedSq])
+
+  // Sync 3D pieces with FEN
   useEffect(() => {
     const st = sceneStateRef.current
     if (!st) return
@@ -290,11 +399,10 @@ export function PlayableChess3D({
     const chess = new Chess(fen)
     const board = chess.board()
 
-    // Track previous position of last moved piece for smooth arc animation
     let movedFromVec: THREE.Vector3 | null = null
     if (lastMove?.from) {
       const [fx, fz] = squareToWorld(lastMove.from)
-      movedFromVec = new THREE.Vector3(fx, 0.05, fz)
+      movedFromVec = new THREE.Vector3(fx, 0.055, fz)
     }
 
     st.pieceGroup.clear()
@@ -311,7 +419,7 @@ export function PlayableChess3D({
           cell.color === 'w' ? st.mats.whitePiece : st.mats.blackPiece,
         )
         mesh.scale.setScalar(0.84)
-        const targetPos = new THREE.Vector3(c - 3.5, 0.05, r - 3.5)
+        const targetPos = new THREE.Vector3(c - 3.5, 0.055, r - 3.5)
         mesh.position.copy(targetPos)
         if (cell.type === 'n') {
           mesh.rotation.y = cell.color === 'w' ? Math.PI / 2 : -Math.PI / 2
@@ -332,12 +440,11 @@ export function PlayableChess3D({
     }
   }, [fen, lastMove?.from, lastMove?.to, theme, tier])
 
-  // Synchronize 3D square highlights (selected, last move, legal dots/rings, check halo)
+  // Sync square highlights & 3D legal move markers
   useEffect(() => {
     const st = sceneStateRef.current
     if (!st) return
 
-    // Dispose old overlay geometries/materials
     st.overlayGroup.traverse(obj => {
       if (obj instanceof THREE.Mesh) {
         obj.geometry.dispose()
@@ -347,7 +454,7 @@ export function PlayableChess3D({
     })
     st.overlayGroup.clear()
 
-    const addSquarePlate = (sq: string, color: number, opacity: number, y = 0.048) => {
+    const addPlate = (sq: string, color: number, opacity: number, y = 0.056) => {
       const [x, z] = squareToWorld(sq)
       const m = new THREE.Mesh(
         new THREE.PlaneGeometry(0.95, 0.95),
@@ -359,40 +466,48 @@ export function PlayableChess3D({
     }
 
     if (lastMove) {
-      addSquarePlate(lastMove.from, 0xd9a94e, 0.34, 0.046)
-      addSquarePlate(lastMove.to, 0xd9a94e, 0.44, 0.046)
+      addPlate(lastMove.from, 0xe0b052, 0.34, 0.055)
+      addPlate(lastMove.to, 0xe0b052, 0.44, 0.055)
     }
 
     if (selectedSq) {
-      addSquarePlate(selectedSq, 0x22c882, 0.5, 0.049)
+      addPlate(selectedSq, 0x24d68c, 0.46, 0.058)
+      // Glowing halo ring beneath the levitating selected piece
+      const [sx, sz] = squareToWorld(selectedSq)
+      const halo = new THREE.Mesh(
+        new THREE.RingGeometry(0.28, 0.42, 28),
+        new THREE.MeshBasicMaterial({ color: 0x35f0a4, transparent: true, opacity: 0.78, depthWrite: false }),
+      )
+      halo.rotation.x = -Math.PI / 2
+      halo.position.set(sx, 0.062, sz)
+      st.overlayGroup.add(halo)
     }
 
     if (inCheckSq) {
-      addSquarePlate(inCheckSq, 0xe34b42, 0.65, 0.05)
+      addPlate(inCheckSq, 0xe34b42, 0.68, 0.06)
     }
 
     legalTargets.forEach((isCapture, sq) => {
       const [x, z] = squareToWorld(sq)
       const geo = isCapture
-        ? new THREE.RingGeometry(0.32, 0.44, 24)
-        : new THREE.CircleGeometry(0.17, 20)
+        ? new THREE.RingGeometry(0.32, 0.44, 28)
+        : new THREE.CircleGeometry(0.165, 24)
       const mat = new THREE.MeshBasicMaterial({
-        color: isCapture ? 0xe0a944 : 0x22c882,
+        color: isCapture ? 0xebb549 : 0x24d68c,
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.9,
         depthWrite: false,
       })
       const marker = new THREE.Mesh(geo, mat)
       marker.rotation.x = -Math.PI / 2
-      marker.position.set(x, 0.054, z)
+      marker.position.set(x, 0.063, z)
       st.overlayGroup.add(marker)
     })
   }, [selectedSq, legalTargets, lastMove?.from, lastMove?.to, inCheckSq, theme, tier])
 
   return (
-    <div className="chess-3d-viewport">
-      <div ref={hostRef} className="chess-3d-canvas" aria-label="Interactive 3D Chessboard" />
-      <span className="chess-3d-hint">Drag to orbit · Click piece to move</span>
+    <div className="chess-fullscreen-3d">
+      <div ref={hostRef} className="chess-3d-canvas" aria-label="Full-viewport Interactive 3D Chessboard" />
     </div>
   )
 }

@@ -354,32 +354,81 @@ textarea:focus-visible {
   border: 1px solid var(--border-strong);
 }
 
-/* ==================== MAIN SPATIAL VIEWPORT ==================== */
+/* ==================== PERSISTENT FULL-VIEWPORT 3D BACKDROP ==================== */
+.hero-fullscreen-webgl,
+.hero-backdrop-css3d {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  width: 100vw;
+  height: 100svh;
+  transition: opacity 0.4s ease, filter 0.4s ease;
+}
+
+.hero-fullscreen-webgl.dimmed,
+.hero-backdrop-css3d.dimmed {
+  opacity: 0.24;
+  filter: blur(8px);
+  pointer-events: none;
+}
+
+.hero-backdrop-css3d {
+  display: grid;
+  place-items: center;
+  padding-left: 28vw;
+  perspective: 950px;
+}
+
 .spatial-main {
+  position: relative;
+  z-index: 2;
   flex: 1;
   width: 100%;
   max-width: 1280px;
   margin: 0 auto;
-  padding: 20px 24px 112px;
+  padding: 20px 24px 116px;
   display: flex;
   flex-direction: column;
+  pointer-events: none;
 }
 
-/* ==================== FULL-BLEED 3D HERO STAGE ==================== */
-.hero-spatial {
+.spatial-main > * {
+  pointer-events: auto;
+}
+
+.spatial-main.immersive-chess {
+  max-width: 100%;
+  padding: 0;
+}
+
+/* ==================== FULL-BLEED 3D HERO OVERLAY ==================== */
+.hero-overlay-stage {
   flex: 1;
   min-height: calc(100svh - 190px);
-  display: grid;
-  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.18fr);
+  display: flex;
   align-items: center;
-  gap: 12px;
   position: relative;
+  pointer-events: none !important;
 }
 
 .hero-copy {
   position: relative;
   z-index: 3;
+  max-width: 560px;
   padding: 12px 0;
+  pointer-events: auto;
+}
+
+.hero-orbit-hint {
+  position: fixed;
+  bottom: 24px;
+  left: 26px;
+  z-index: 4;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: var(--ink-muted);
+  pointer-events: none;
 }
 
 .hero-season {
@@ -397,18 +446,18 @@ textarea:focus-visible {
 
 .hero-headline {
   font-family: var(--font-display);
-  font-size: clamp(46px, 6.4vw, 82px);
+  font-size: clamp(50px, 6.8vw, 88px);
   font-weight: 800;
-  line-height: 0.95;
-  letter-spacing: -0.045em;
+  line-height: 0.93;
+  letter-spacing: -0.048em;
   margin: 0 0 18px;
   color: var(--ink);
 }
 
 .hero-sub {
-  font-size: clamp(15px, 1.4vw, 17px);
+  font-size: clamp(15px, 1.35vw, 17px);
   color: var(--ink-2);
-  max-width: 44ch;
+  max-width: 40ch;
   margin: 0 0 28px;
   line-height: 1.55;
 }
@@ -423,9 +472,9 @@ textarea:focus-visible {
 .hero-metrics-inline {
   display: flex;
   flex-wrap: wrap;
-  gap: 22px;
+  gap: 26px;
   margin-top: 32px;
-  padding-top: 20px;
+  padding-top: 18px;
   border-top: 1px solid var(--border);
 }
 
@@ -448,35 +497,231 @@ textarea:focus-visible {
   margin-top: 2px;
 }
 
-/* 3D Diorama Right Stage */
-.hero-3d-stage {
-  position: relative;
-  width: 100%;
-  height: clamp(360px, 64svh, 580px);
-  display: grid;
-  place-items: center;
+/* ==================== FULL-SCREEN IMMERSIVE 3D CHESS HUD ==================== */
+.chess-immersive-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  pointer-events: auto;
 }
 
-.hero-webgl-canvas {
+.chess-fullscreen-3d {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
-  cursor: grab;
-  touch-action: pan-y;
 }
 
-.hero-webgl-canvas:active {
-  cursor: grabbing;
-}
-
-.hero-3d-caption {
+.chess-2d-center {
   position: absolute;
-  bottom: 8px;
-  right: 12px;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 84px 20px 24px;
+}
+
+.chess-2d-sized {
+  width: min(560px, calc(100svh - 148px), calc(100vw - 32px));
+}
+
+.hud-top-left {
+  position: fixed;
+  top: 86px;
+  left: 22px;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.hud-bottom-left {
+  position: fixed;
+  bottom: 22px;
+  left: 22px;
+  z-index: 30;
+}
+
+.hud-top-right {
+  position: fixed;
+  top: 86px;
+  right: 22px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hud-right-rail {
+  position: fixed;
+  top: 138px;
+  right: 22px;
+  bottom: 22px;
+  width: 248px;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.hud-right-rail > * {
+  pointer-events: auto;
+}
+
+.hud-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 13px;
+  border-radius: 999px;
+  background: var(--dock-bg);
+  backdrop-filter: blur(18px);
+  border: 1px solid var(--border-strong);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: var(--glass-shadow);
+}
+
+.hud-pill-btn:hover {
+  border-color: var(--emerald-hi);
+}
+
+.hud-player-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px 8px 10px;
+  border-radius: 15px;
+  background: var(--dock-bg);
+  backdrop-filter: blur(20px);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--glass-shadow);
+  min-width: 240px;
+}
+
+.hud-player-card.active-turn {
+  border-color: var(--emerald-hi);
+}
+
+.hud-player-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.hud-player-info strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hud-player-info small {
+  display: block;
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--ink-muted);
-  letter-spacing: 0.04em;
+}
+
+.hud-clock {
+  font-family: var(--font-mono);
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 5px 10px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.hud-clock.running {
+  background: var(--emerald);
+  color: var(--emerald-ink);
+  border-color: transparent;
+}
+
+.hud-clock.low {
+  background: var(--danger);
+  color: #fff;
+  border-color: transparent;
+}
+
+.hud-glass-card {
+  background: var(--dock-bg);
+  backdrop-filter: blur(20px);
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  padding: 14px;
+  box-shadow: var(--glass-shadow);
+}
+
+.hud-move-tape {
+  height: 175px;
+  overflow-y: auto;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.chess-bottom-hint {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  padding: 5px 13px;
+  border-radius: 999px;
+  background: var(--dock-bg);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-muted);
   pointer-events: none;
+  white-space: nowrap;
+}
+
+@media (max-width: 980px) {
+  .hero-backdrop-css3d {
+    padding-left: 0;
+    align-items: start;
+    padding-top: 90px;
+  }
+
+  .hero-overlay-stage {
+    align-items: flex-end;
+    padding-bottom: 18px;
+  }
+
+  .hero-orbit-hint {
+    display: none;
+  }
+
+  .hud-right-rail {
+    display: none;
+  }
+
+  .hud-top-left {
+    top: 76px;
+    left: 12px;
+  }
+
+  .hud-top-right {
+    top: 76px;
+    right: 12px;
+  }
+
+  .hud-bottom-left {
+    bottom: 14px;
+    left: 12px;
+  }
+
+  .chess-bottom-hint {
+    display: none;
+  }
 }
 
 /* Pure CSS 3D Isometric Fallback Diorama (zero WebGL overhead for low-end devices) */
@@ -564,6 +809,12 @@ textarea:focus-visible {
   justify-content: center;
   pointer-events: none;
   padding: 0 14px;
+}
+
+@media (min-width: 721px) {
+  .spatial-dock-wrap.mobile-only-dock {
+    display: none;
+  }
 }
 
 .spatial-dock {
@@ -1398,6 +1649,10 @@ textarea:focus-visible {
   border: 2px solid var(--border-strong);
   box-shadow: var(--glass-shadow);
   user-select: none;
+}
+
+.chess-board-wrap.chess-2d-sized {
+  width: min(540px, calc(100svh - 148px), calc(100vw - 32px));
 }
 
 .chess-board-grid {

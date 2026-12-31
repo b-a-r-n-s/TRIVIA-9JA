@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { Brain, Compass, Crown, Moon, Sparkles, Sun, Trophy, Volume2, VolumeX } from 'lucide-react'
 import { api, type ActivePlayer, type SessionBundle, type TriviaMode } from './lib/api'
 import { isSoundEnabled, setSoundEnabled, sfx } from './lib/sound'
@@ -8,6 +8,7 @@ import {
   saveRenderTier,
   type RenderTier,
 } from './three/deviceTier'
+import { ErrorBoundary3D } from './three/ErrorBoundary3D'
 import { ArenaHome } from './components/ArenaHome'
 import { TriviaHub } from './components/TriviaHub'
 import { TriviaGame } from './components/TriviaGame'
@@ -17,6 +18,10 @@ import { RankingsView } from './components/RankingsView'
 import { AuthModal } from './components/AuthModal'
 import { ProfileModal } from './components/ProfileModal'
 import { renderAvatar } from './components/ChessPieces'
+
+const HeroScene3D = lazy(() =>
+  import('./three/HeroScene3D').then(m => ({ default: m.HeroScene3D })),
+)
 
 type NavSection = 'arena' | 'trivia' | 'chess' | 'rankings'
 type ActiveTriviaView =
@@ -82,9 +87,7 @@ export default function App() {
       if (data.profile.theme === 'dark' || data.profile.theme === 'light') {
         setTheme(data.profile.theme)
       }
-    } catch {
-      // Keep UI responsive with preview session if backend is unavailable
-    }
+    } catch {}
   }, [])
 
   useEffect(() => {
@@ -157,9 +160,27 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
   }
 
+  const inActiveChess = section === 'chess' && chessInMatch
+  const inActiveTrivia = section === 'trivia' && triviaView.kind !== 'hub'
+
   return (
     <div className="spatial-shell">
-      {/* Floating Spatial Top Rail (Obsidian) / Architectural Top Bar (Ceramic) */}
+      {/* Persistent Full-Viewport 3D Studio Backdrop (unmounts when entering live 3D Chess so only 1 WebGL context runs!) */}
+      {!inActiveChess && (
+        <ErrorBoundary3D fallback={null}>
+          <Suspense fallback={null}>
+            <HeroScene3D
+              theme={theme}
+              tier={renderTier}
+              dimmed={section !== 'arena'}
+              onSelectTrivia={() => openSection('trivia')}
+              onSelectChess={() => openSection('chess')}
+            />
+          </Suspense>
+        </ErrorBoundary3D>
+      )}
+
+      {/* Floating Spatial Top Rail */}
       <div className="spatial-topbar-wrap">
         <header className="spatial-topbar">
           <button type="button" className="brand-mark" onClick={() => openSection('arena')}>
@@ -253,15 +274,14 @@ export default function App() {
         </header>
       </div>
 
-      {/* Spatial Viewport */}
-      <main className="spatial-main">
+      {/* Main Content Layer */}
+      <main className={`spatial-main ${inActiveChess ? 'immersive-chess' : ''}`}>
         {section === 'arena' && (
           <ArenaHome
             session={session}
             theme={theme}
             tier={renderTier}
             activePlayers={activePlayers}
-            onGoTrivia={() => openSection('trivia')}
             onStartSolo={() => {
               setSection('trivia')
               setTriviaView({ kind: 'play', mode: 'solo', level: Math.min(session.progress.current_level, 10) })
@@ -358,9 +378,9 @@ export default function App() {
         )}
       </main>
 
-      {/* Floating Spatial Bottom Dock — hidden during active Trivia/Chess gameplay for unobstructed boards */}
-      {!(section === 'chess' && chessInMatch) && !(section === 'trivia' && triviaView.kind !== 'hub') && (
-        <div className="spatial-dock-wrap">
+      {/* Floating Spatial Bottom Dock — visible on Home Arena & Mobile; hidden during matches and desktop lobbies */}
+      {!inActiveChess && !inActiveTrivia && (
+        <div className={`spatial-dock-wrap ${section !== 'arena' ? 'mobile-only-dock' : ''}`}>
           <nav className="spatial-dock" aria-label="Spatial dock navigation">
             <button
               type="button"
