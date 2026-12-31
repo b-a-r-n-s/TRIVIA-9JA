@@ -3,7 +3,7 @@ import { Chess, type Square } from 'chess.js'
 import QRCode from 'qrcode'
 import {
   ArrowLeft,
-  Box,
+  Camera,
   Check,
   Copy,
   Flag,
@@ -18,6 +18,7 @@ import { api, type ChessGameRecord, type ChessMoveRecord, type SessionBundle } f
 import { AI_LEVELS, chooseAiMove, type AiDifficulty } from '../lib/chessAi'
 import { sfx } from '../lib/sound'
 import type { RenderTier } from '../three/deviceTier'
+import type { CameraPreset } from '../three/PlayableChess3D'
 import { ErrorBoundary3D } from '../three/ErrorBoundary3D'
 import { ChessPieceSvg, renderAvatar } from './ChessPieces'
 
@@ -89,8 +90,8 @@ export function ChessBoard({
   const isOnline = Boolean(initialOnlineGame)
   const [onlineGame, setOnlineGame] = useState<ChessGameRecord | null>(initialOnlineGame || null)
 
-  // 1-tap 3D Isometric <-> 2D Top-Down Tactical view switcher (defaults to 3D when WebGL is active)
   const [boardView, setBoardView] = useState<'3d' | '2d'>(() => (tier === 'css' ? '2d' : '3d'))
+  const [cameraPreset, setCameraPreset] = useState<CameraPreset>('iso')
 
   // Local AI state
   const [localFen, setLocalFen] = useState(() => new Chess().fen())
@@ -235,7 +236,7 @@ export function ChessBoard({
     if (isOnline || !aiConfig || localOutcome) return
     if (turn === aiConfig.playerColor) return
     setAiThinking(true)
-    const delay = aiConfig.difficulty === 'rookie' ? 320 : 420
+    const delay = aiConfig.difficulty === 'rookie' ? 320 : 440
     const t = window.setTimeout(() => {
       const move = chooseAiMove(localFen, aiConfig.difficulty)
       if (!move) {
@@ -558,357 +559,372 @@ export function ChessBoard({
         : onlineGame.elo_delta_black
       : 0
 
+  const is3dActive = boardView === '3d' && tier !== 'css'
+
   return (
-    <div>
-      <div className="stage-bar" style={{ maxWidth: 1020, margin: '0 auto 14px', flexWrap: 'wrap' }}>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={onExit}>
-          <ArrowLeft size={16} /> Chess Arena
+    <div className="chess-immersive-stage">
+      {/* FULL-VIEWPORT 3D BOARD (or Centered 2D Tactical Board) */}
+      {is3dActive ? (
+        <ErrorBoundary3D
+          fallback={
+            <div className="chess-2d-center">
+              <div className="panel result-card">
+                <p className="muted" style={{ marginBottom: 12 }}>3D canvas unavailable on this device.</p>
+                <button type="button" className="btn btn-primary btn-sm" onClick={() => setBoardView('2d')}>
+                  Switch to 2D Board
+                </button>
+              </div>
+            </div>
+          }
+        >
+          <Suspense
+            fallback={
+              <div className="chess-2d-center">
+                <span className="muted" style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>
+                  Initializing 3D Studio Board…
+                </span>
+              </div>
+            }
+          >
+            <PlayableChess3D
+              fen={currentFen}
+              theme={theme}
+              tier={tier}
+              flipped={flipped}
+              cameraPreset={cameraPreset}
+              selectedSq={selectedSq}
+              legalTargets={legalTargets}
+              lastMove={lastMove}
+              inCheckSq={inCheckKingSq}
+              onSquareClick={handleSquareClick}
+            />
+          </Suspense>
+        </ErrorBoundary3D>
+      ) : (
+        <div className="chess-2d-center">
+          <div className="chess-board-wrap chess-2d-sized">
+            <div className="chess-board-grid" role="grid" aria-label="2D Tactical Chessboard">
+              {displayRanks.map((rank, rIdx) =>
+                displayFiles.map((file, fIdx) => {
+                  const sq = `${file}${rank}` as Square
+                  const isDarkSq = (FILES.indexOf(file) + Number(rank)) % 2 === 1
+                  const piece = chess.get(sq)
+                  const isSelected = selectedSq === sq
+                  const isLast = lastMove && (lastMove.from === sq || lastMove.to === sq)
+                  const isCheckSq = inCheckKingSq === sq
+                  const isLegal = legalTargets.has(sq)
+                  const isCaptureTarget = legalTargets.get(sq) === true
+
+                  return (
+                    <button
+                      key={sq}
+                      type="button"
+                      className={`chess-square ${isDarkSq ? 'dark' : ''} ${isLast ? 'last-move' : ''} ${
+                        isSelected ? 'selected' : ''
+                      } ${isCheckSq ? 'in-check' : ''}`}
+                      onClick={() => handleSquareClick(sq)}
+                      aria-label={`Square ${sq}`}
+                    >
+                      {fIdx === 0 && <span className="coord-rank">{rank}</span>}
+                      {rIdx === 7 && <span className="coord-file">{file}</span>}
+                      {piece && <ChessPieceSvg type={piece.type} color={piece.color} />}
+                      {isLegal && !isCaptureTarget && <span className="legal-dot" />}
+                      {isLegal && isCaptureTarget && <span className="legal-capture-ring" />}
+                    </button>
+                  )
+                }),
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* FLOATING HUD: Top-Left Back + Opponent Clock */}
+      <div className="hud-top-left">
+        <button type="button" className="hud-pill-btn" onClick={onExit}>
+          <ArrowLeft size={15} /> Lobby
         </button>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <span className="pillar-tag brass">
-            {isOnline ? `LIVE ${onlineGame?.time_control}` : `VS ${AI_LEVELS[aiConfig!.difficulty].label.toUpperCase()} AI`}
-          </span>
-
-          {/* 1-tap 3D Isometric <-> 2D Top-Down Tactical Switch */}
-          <div className="view-mode-switch" role="group" aria-label="Board view mode">
-            <button
-              type="button"
-              className={`view-mode-btn ${boardView === '3d' ? 'active' : ''}`}
-              disabled={tier === 'css'}
-              onClick={() => setBoardView('3d')}
-              title={tier === 'css' ? 'Switch quality to 3D or Lite in top bar to enable 3D board' : '3D Isometric Board'}
-            >
-              <Box size={13} /> 3D
-            </button>
-            <button
-              type="button"
-              className={`view-mode-btn ${boardView === '2d' ? 'active' : ''}`}
-              onClick={() => setBoardView('2d')}
-              title="Fast 2D Top-Down Tactical Board"
-            >
-              <Grid2x2 size={13} /> 2D
-            </button>
+        <div className={`hud-player-card ${!isGameOver && turn === topColor ? 'active-turn' : ''}`}>
+          <div className="avatar-circle">{renderAvatar(topPlayer.avatar)}</div>
+          <div className="hud-player-info">
+            <strong>
+              {topPlayer.name} {aiThinking && topColor !== playerColor ? '· …' : ''}
+            </strong>
+            <small>
+              {topPlayer.sub}
+              {topPlayer.cap.length > 0 && ` · ${topPlayer.cap.map(p => PIECE_GLYPH[p] || '').join('')}`}
+              {topPlayer.adv > 0 ? ` +${topPlayer.adv}` : ''}
+            </small>
           </div>
-
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setFlipped(f => !f)}>
-            <RefreshCw size={14} /> Flip
-          </button>
+          {topPlayer.showClock && (
+            <span
+              className={`hud-clock ${
+                !isGameOver && turn === topColor
+                  ? topPlayer.ms < 15_000
+                    ? 'low'
+                    : 'running'
+                  : ''
+              }`}
+            >
+              {formatClock(topPlayer.ms)}
+            </span>
+          )}
         </div>
       </div>
 
-      <div className="chess-play-layout">
-        <div className="board-column">
-          {/* Top Player Clock Bar */}
-          <div className={`player-clock-bar ${!isGameOver && turn === topColor ? 'active-turn' : ''}`}>
-            <div className="active-user">
-              <div className="avatar-circle md">{renderAvatar(topPlayer.avatar)}</div>
-              <div className="active-user-meta">
-                <strong>
-                  {topPlayer.name} {aiThinking && topColor !== playerColor ? '· thinking…' : ''}
-                </strong>
-                <div className="captured-row">
-                  <span>{topPlayer.sub}</span>
-                  {topPlayer.cap.length > 0 && (
-                    <span>
-                      · {topPlayer.cap.map((p, i) => <span key={i}>{PIECE_GLYPH[p] || ''}</span>)}
-                      {topPlayer.adv > 0 ? ` +${topPlayer.adv}` : ''}
-                    </span>
-                  )}
-                </div>
-              </div>
-            </div>
-            {topPlayer.showClock && (
-              <div
-                className={`clock-readout ${
-                  !isGameOver && turn === topColor
-                    ? topPlayer.ms < 15_000
-                      ? 'low'
-                      : 'running'
-                    : ''
-                }`}
-              >
-                {formatClock(topPlayer.ms)}
-              </div>
-            )}
+      {/* FLOATING HUD: Bottom-Left Your Clock */}
+      <div className="hud-bottom-left">
+        <div className={`hud-player-card ${!isGameOver && turn === bottomColor ? 'active-turn' : ''}`}>
+          <div className="avatar-circle">{renderAvatar(bottomPlayer.avatar)}</div>
+          <div className="hud-player-info">
+            <strong>{bottomPlayer.name}</strong>
+            <small>
+              {bottomPlayer.sub}
+              {bottomPlayer.cap.length > 0 && ` · ${bottomPlayer.cap.map(p => PIECE_GLYPH[p] || '').join('')}`}
+              {bottomPlayer.adv > 0 ? ` +${bottomPlayer.adv}` : ''}
+            </small>
           </div>
-
-          {/* 3D Isometric Board OR 2D Top-Down Tactical Board */}
-          <div style={{ position: 'relative' }}>
-            {boardView === '3d' && tier !== 'css' ? (
-              <ErrorBoundary3D
-                fallback={
-                  <div className="chess-3d-viewport" style={{ display: 'grid', placeItems: 'center', padding: 20, textAlign: 'center' }}>
-                    <div>
-                      <p className="muted" style={{ marginBottom: 12 }}>3D view temporarily unavailable.</p>
-                      <button type="button" className="btn btn-primary btn-sm" onClick={() => setBoardView('2d')}>
-                        Switch to 2D Board
-                      </button>
-                    </div>
-                  </div>
-                }
-              >
-                <Suspense
-                  fallback={
-                    <div className="chess-3d-viewport" style={{ display: 'grid', placeItems: 'center' }}>
-                      <span className="muted" style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>
-                        Loading 3D board…
-                      </span>
-                    </div>
-                  }
-                >
-                  <PlayableChess3D
-                    fen={currentFen}
-                    theme={theme}
-                    tier={tier}
-                    flipped={flipped}
-                    selectedSq={selectedSq}
-                    legalTargets={legalTargets}
-                    lastMove={lastMove}
-                    inCheckSq={inCheckKingSq}
-                    onSquareClick={handleSquareClick}
-                  />
-                </Suspense>
-              </ErrorBoundary3D>
-            ) : (
-              <div className="chess-board-wrap">
-                <div className="chess-board-grid" role="grid" aria-label="2D Tactical Chessboard">
-                  {displayRanks.map((rank, rIdx) =>
-                    displayFiles.map((file, fIdx) => {
-                      const sq = `${file}${rank}` as Square
-                      const isDarkSq = (FILES.indexOf(file) + Number(rank)) % 2 === 1
-                      const piece = chess.get(sq)
-                      const isSelected = selectedSq === sq
-                      const isLast = lastMove && (lastMove.from === sq || lastMove.to === sq)
-                      const isCheckSq = inCheckKingSq === sq
-                      const isLegal = legalTargets.has(sq)
-                      const isCaptureTarget = legalTargets.get(sq) === true
-
-                      return (
-                        <button
-                          key={sq}
-                          type="button"
-                          className={`chess-square ${isDarkSq ? 'dark' : ''} ${isLast ? 'last-move' : ''} ${
-                            isSelected ? 'selected' : ''
-                          } ${isCheckSq ? 'in-check' : ''}`}
-                          onClick={() => handleSquareClick(sq)}
-                          aria-label={`Square ${sq}`}
-                        >
-                          {fIdx === 0 && <span className="coord-rank">{rank}</span>}
-                          {rIdx === 7 && <span className="coord-file">{file}</span>}
-                          {piece && <ChessPieceSvg type={piece.type} color={piece.color} />}
-                          {isLegal && !isCaptureTarget && <span className="legal-dot" />}
-                          {isLegal && isCaptureTarget && <span className="legal-capture-ring" />}
-                        </button>
-                      )
-                    }),
-                  )}
-                </div>
-              </div>
-            )}
-
-            {pendingPromo && playerColor && (
-              <div className="promo-overlay">
-                <div className="promo-picker">
-                  <strong>Promote pawn</strong>
-                  <div className="promo-buttons">
-                    {(['q', 'r', 'b', 'n'] as const).map(p => (
-                      <button
-                        key={p}
-                        type="button"
-                        className="promo-btn"
-                        onClick={() => void executeMove(pendingPromo.from, pendingPromo.to, p)}
-                      >
-                        <ChessPieceSvg type={p} color={playerColor} />
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Bottom Player Clock Bar */}
-          <div className={`player-clock-bar ${!isGameOver && turn === bottomColor ? 'active-turn' : ''}`}>
-            <div className="active-user">
-              <div className="avatar-circle md">{renderAvatar(bottomPlayer.avatar)}</div>
-              <div className="active-user-meta">
-                <strong>{bottomPlayer.name}</strong>
-                <div className="captured-row">
-                  <span>{bottomPlayer.sub}</span>
-                  {bottomPlayer.cap.length > 0 && (
-                    <span>
-                      · {bottomPlayer.cap.map((p, i) => <span key={i}>{PIECE_GLYPH[p] || ''}</span>)}
-                      {bottomPlayer.adv > 0 ? ` +${bottomPlayer.adv}` : ''}
-                    </span>
-                  )}
-                </div>
-              </div>
-            </div>
-            {bottomPlayer.showClock && (
-              <div
-                className={`clock-readout ${
-                  !isGameOver && turn === bottomColor
-                    ? bottomPlayer.ms < 15_000
-                      ? 'low'
-                      : 'running'
-                    : ''
-                }`}
-              >
-                {formatClock(bottomPlayer.ms)}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Right Floating HUD Sidebar */}
-        <aside className="chess-sidebar">
-          {isGameOver ? (
-            <div className="panel" style={{ borderColor: 'var(--brass)' }}>
-              <span className="eyebrow brass">GAME OVER · {(finalReason || 'finished').toUpperCase()}</span>
-              <h3 className="h3-card" style={{ marginTop: 6 }}>
-                {finalWinner === 'draw'
-                  ? 'Drawn game.'
-                  : finalWinner === playerColor
-                    ? 'You won!'
-                    : finalWinner === 'w'
-                      ? 'White wins.'
-                      : 'Black wins.'}
-              </h3>
-              {isOnline && myEloDelta !== 0 && (
-                <p className="muted" style={{ margin: '6px 0 0', fontFamily: 'var(--font-mono)', fontSize: 13 }}>
-                  Rating:{' '}
-                  <strong style={{ color: myEloDelta > 0 ? 'var(--emerald-hi)' : 'var(--danger)' }}>
-                    {myEloDelta > 0 ? `+${myEloDelta}` : myEloDelta} ELO
-                  </strong>
-                </p>
-              )}
-              {aiRewardNote && (
-                <p style={{ margin: '6px 0 0', color: 'var(--brass-hi)', fontWeight: 700, fontSize: 13 }}>
-                  {aiRewardNote}
-                </p>
-              )}
-              <div style={{ display: 'grid', gap: 8, marginTop: 16 }}>
-                <button type="button" className="btn btn-primary btn-block" onClick={shareOnX}>
-                  <Share2 size={15} /> Share Result on X
-                </button>
-                {!isOnline && aiConfig && onStartNewAi ? (
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-block"
-                    onClick={() => onStartNewAi({ ...aiConfig })}
-                  >
-                    <RotateCcw size={15} /> Rematch vs {AI_LEVELS[aiConfig.difficulty].label}
-                  </button>
-                ) : (
-                  <button type="button" className="btn btn-secondary btn-block" onClick={onExit}>
-                    New Online Match
-                  </button>
-                )}
-              </div>
-            </div>
-          ) : (
-            <div className="panel" style={{ padding: 18 }}>
-              <span className="eyebrow">{isMyTurn ? 'YOUR MOVE' : 'OPPONENT TURN'}</span>
-              <p className="muted" style={{ margin: '6px 0 0', fontSize: 14 }}>
-                {chess.inCheck()
-                  ? `${turn === 'w' ? 'White' : 'Black'} is in check!`
-                  : isMyTurn
-                    ? 'Tap a piece to reveal legal squares.'
-                    : isOnline
-                      ? 'Waiting for opponent…'
-                      : 'Engine calculating…'}
-              </p>
-
-              {isOnline && onlineGame?.draw_offer_by && onlineGame.draw_offer_by !== session.user.id && (
-                <div className="alert alert-info" style={{ marginTop: 12 }}>
-                  <strong>Opponent offered a draw.</strong>
-                  <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-                    <button type="button" className="btn btn-primary btn-sm" onClick={() => void handleOnlineAction('accept_draw')}>
-                      Accept
-                    </button>
-                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => void handleOnlineAction('decline_draw')}>
-                      Decline
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
+          {bottomPlayer.showClock && (
+            <span
+              className={`hud-clock ${
+                !isGameOver && turn === bottomColor
+                  ? bottomPlayer.ms < 15_000
+                    ? 'low'
+                    : 'running'
+                  : ''
+              }`}
+            >
+              {formatClock(bottomPlayer.ms)}
+            </span>
           )}
+        </div>
+      </div>
 
-          <div className="panel" style={{ padding: 18 }}>
-            <div className="section-header" style={{ marginBottom: 10 }}>
-              <span className="eyebrow">MOVE LOG ({moves.length})</span>
+      {/* FLOATING HUD: Top-Right Camera Presets & 3D/2D Switch */}
+      <div className="hud-top-right">
+        <div className="view-mode-switch" role="group" aria-label="Camera angle">
+          {tier !== 'css' && (
+            <>
               <button
                 type="button"
-                className="btn btn-ghost btn-sm"
-                disabled={moves.length === 0}
-                onClick={() => copyHelper('pgn', chess.pgn() || moves.map(m => m.san).join(' '))}
+                className={`view-mode-btn ${is3dActive && cameraPreset === 'iso' ? 'active' : ''}`}
+                onClick={() => {
+                  setBoardView('3d')
+                  setCameraPreset('iso')
+                }}
               >
-                {copiedState === 'pgn' ? <Check size={13} /> : <Copy size={13} />}
-                {copiedState === 'pgn' ? 'Copied' : 'PGN'}
+                <Camera size={12} /> ISO
               </button>
-            </div>
-            <div className="move-list-box" ref={moveListRef}>
-              {movePairs.length === 0 ? (
-                <div className="muted" style={{ textAlign: 'center', paddingTop: 82 }}>
-                  No moves yet. White to play.
-                </div>
-              ) : (
-                movePairs.map(pair => (
-                  <div key={pair.num} className="move-pair-row">
-                    <span className="move-num">{pair.num}.</span>
-                    <span>{pair.white || ''}</span>
-                    <span>{pair.black || ''}</span>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
+              <button
+                type="button"
+                className={`view-mode-btn ${is3dActive && cameraPreset === 'cinematic' ? 'active' : ''}`}
+                onClick={() => {
+                  setBoardView('3d')
+                  setCameraPreset('cinematic')
+                }}
+              >
+                LOW
+              </button>
+              <button
+                type="button"
+                className={`view-mode-btn ${is3dActive && cameraPreset === 'top' ? 'active' : ''}`}
+                onClick={() => {
+                  setBoardView('3d')
+                  setCameraPreset('top')
+                }}
+              >
+                TOP
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            className={`view-mode-btn ${!is3dActive ? 'active' : ''}`}
+            onClick={() => setBoardView('2d')}
+          >
+            <Grid2x2 size={12} /> 2D
+          </button>
+        </div>
 
-          {error && <div className="alert alert-error">{error}</div>}
+        <button type="button" className="hud-pill-btn" onClick={() => setFlipped(f => !f)} title="Flip Board">
+          <RefreshCw size={14} /> Flip
+        </button>
+      </div>
 
-          {!isGameOver && (
-            <div style={{ display: 'flex', gap: 8 }}>
-              {isOnline ? (
-                <>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    style={{ flex: 1 }}
-                    disabled={onlineGame?.draw_offer_by === session.user.id}
-                    onClick={() => void handleOnlineAction('offer_draw')}
-                  >
-                    <Handshake size={15} />
-                    {onlineGame?.draw_offer_by === session.user.id ? 'Offered' : 'Draw'}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-danger btn-sm"
-                    style={{ flex: 1 }}
-                    onClick={() => void handleOnlineAction('resign')}
-                  >
-                    <Flag size={15} /> Resign
-                  </button>
-                </>
-              ) : (
+      {/* FLOATING HUD: Right Move Tape & Actions */}
+      <aside className="hud-right-rail">
+        {isGameOver ? (
+          <div className="hud-glass-card" style={{ borderColor: 'var(--brass)' }}>
+            <span className="eyebrow brass">{(finalReason || 'finished').toUpperCase()}</span>
+            <h3 className="h3-card" style={{ marginTop: 4 }}>
+              {finalWinner === 'draw'
+                ? 'Draw.'
+                : finalWinner === playerColor
+                  ? 'You won!'
+                  : finalWinner === 'w'
+                    ? 'White wins.'
+                    : 'Black wins.'}
+            </h3>
+            {isOnline && myEloDelta !== 0 && (
+              <p className="muted" style={{ margin: '6px 0 0', fontFamily: 'var(--font-mono)', fontSize: 12 }}>
+                ELO:{' '}
+                <strong style={{ color: myEloDelta > 0 ? 'var(--emerald-hi)' : 'var(--danger)' }}>
+                  {myEloDelta > 0 ? `+${myEloDelta}` : myEloDelta}
+                </strong>
+              </p>
+            )}
+            {aiRewardNote && (
+              <p style={{ margin: '4px 0 0', color: 'var(--brass-hi)', fontWeight: 700, fontSize: 12 }}>
+                {aiRewardNote}
+              </p>
+            )}
+            <div style={{ display: 'grid', gap: 7, marginTop: 14 }}>
+              <button type="button" className="btn btn-primary btn-sm btn-block" onClick={shareOnX}>
+                <Share2 size={14} /> Share on X
+              </button>
+              {!isOnline && aiConfig && onStartNewAi ? (
                 <button
                   type="button"
-                  className="btn btn-danger btn-sm btn-block"
-                  onClick={() =>
-                    setLocalOutcome({
-                      winner: aiConfig!.playerColor === 'w' ? 'b' : 'w',
-                      reason: 'resignation',
-                    })
-                  }
+                  className="btn btn-secondary btn-sm btn-block"
+                  onClick={() => onStartNewAi({ ...aiConfig })}
                 >
-                  <Flag size={15} /> Resign Game
+                  <RotateCcw size={14} /> Rematch
+                </button>
+              ) : (
+                <button type="button" className="btn btn-secondary btn-sm btn-block" onClick={onExit}>
+                  New Match
                 </button>
               )}
             </div>
-          )}
-        </aside>
-      </div>
+          </div>
+        ) : (
+          <div className="hud-glass-card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span className="eyebrow">{isMyTurn ? 'YOUR MOVE' : 'WAITING'}</span>
+              <span className="pillar-tag brass" style={{ fontSize: 10 }}>
+                {isOnline ? onlineGame?.time_control : AI_LEVELS[aiConfig!.difficulty].label}
+              </span>
+            </div>
+            <p className="muted" style={{ margin: '6px 0 0', fontSize: 13 }}>
+              {chess.inCheck()
+                ? `${turn === 'w' ? 'White' : 'Black'} in check!`
+                : isMyTurn
+                  ? 'Click any piece to lift & move.'
+                  : 'Engine calculating…'}
+            </p>
+            {isOnline && onlineGame?.draw_offer_by && onlineGame.draw_offer_by !== session.user.id && (
+              <div className="alert alert-info" style={{ marginTop: 10, padding: 10 }}>
+                <strong style={{ fontSize: 12 }}>Draw offered</strong>
+                <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                  <button type="button" className="btn btn-primary btn-sm" onClick={() => void handleOnlineAction('accept_draw')}>
+                    Accept
+                  </button>
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => void handleOnlineAction('decline_draw')}>
+                    No
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="hud-glass-card">
+          <div className="section-header" style={{ marginBottom: 8 }}>
+            <span className="eyebrow">MOVES ({moves.length})</span>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              style={{ height: 26, padding: '0 8px', fontSize: 11 }}
+              disabled={moves.length === 0}
+              onClick={() => copyHelper('pgn', chess.pgn() || moves.map(m => m.san).join(' '))}
+            >
+              {copiedState === 'pgn' ? <Check size={12} /> : <Copy size={12} />}
+              {copiedState === 'pgn' ? 'Copied' : 'PGN'}
+            </button>
+          </div>
+          <div className="hud-move-tape" ref={moveListRef}>
+            {movePairs.length === 0 ? (
+              <div className="muted" style={{ textAlign: 'center', paddingTop: 54, fontSize: 12 }}>
+                White to move
+              </div>
+            ) : (
+              movePairs.map(pair => (
+                <div key={pair.num} className="move-pair-row">
+                  <span className="move-num">{pair.num}.</span>
+                  <span>{pair.white || ''}</span>
+                  <span>{pair.black || ''}</span>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+
+        {error && <div className="alert alert-error" style={{ margin: 0 }}>{error}</div>}
+
+        {!isGameOver && (
+          <div style={{ display: 'flex', gap: 7 }}>
+            {isOnline ? (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  style={{ flex: 1 }}
+                  disabled={onlineGame?.draw_offer_by === session.user.id}
+                  onClick={() => void handleOnlineAction('offer_draw')}
+                >
+                  <Handshake size={14} /> Draw
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  style={{ flex: 1 }}
+                  onClick={() => void handleOnlineAction('resign')}
+                >
+                  <Flag size={14} /> Resign
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-danger btn-sm btn-block"
+                onClick={() =>
+                  setLocalOutcome({
+                    winner: aiConfig!.playerColor === 'w' ? 'b' : 'w',
+                    reason: 'resignation',
+                  })
+                }
+              >
+                <Flag size={14} /> Resign
+              </button>
+            )}
+          </div>
+        )}
+      </aside>
+
+      {is3dActive && (
+        <span className="chess-bottom-hint">Drag to orbit · Click piece to lift &amp; move</span>
+      )}
+
+      {pendingPromo && playerColor && (
+        <div className="promo-overlay" style={{ position: 'fixed' }}>
+          <div className="promo-picker">
+            <strong>Promote pawn</strong>
+            <div className="promo-buttons">
+              {(['q', 'r', 'b', 'n'] as const).map(p => (
+                <button
+                  key={p}
+                  type="button"
+                  className="promo-btn"
+                  onClick={() => void executeMove(pendingPromo.from, pendingPromo.to, p)}
+                >
+                  <ChessPieceSvg type={p} color={playerColor} />
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

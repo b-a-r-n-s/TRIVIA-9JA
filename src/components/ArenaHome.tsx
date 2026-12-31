@@ -1,13 +1,8 @@
-import { lazy, Suspense, useState } from 'react'
+import { useState } from 'react'
 import { ArrowUpRight, ChevronDown, ChevronUp, Crown, Radio, Swords } from 'lucide-react'
 import type { ActivePlayer, SessionBundle } from '../lib/api'
 import type { RenderTier } from '../three/deviceTier'
-import { ErrorBoundary3D } from '../three/ErrorBoundary3D'
 import { renderAvatar } from './ChessPieces'
-
-const HeroScene3D = lazy(() =>
-  import('../three/HeroScene3D').then(m => ({ default: m.HeroScene3D })),
-)
 
 export function ArenaHome({
   session,
@@ -15,7 +10,6 @@ export function ArenaHome({
   tier,
   activePlayers,
   onStartSolo,
-  onGoTrivia,
   onGoChess,
   onQuickMatchChess,
   onChallengePlayer,
@@ -25,7 +19,6 @@ export function ArenaHome({
   tier: RenderTier
   activePlayers: ActivePlayer[]
   onStartSolo: () => void
-  onGoTrivia: () => void
   onGoChess: () => void
   onQuickMatchChess: () => void
   onChallengePlayer: (userId: string) => void
@@ -37,12 +30,12 @@ export function ArenaHome({
   const others = activePlayers.filter(p => !p.is_self)
 
   return (
-    <section className="hero-spatial">
-      {/* Left: Monumental Spatial Typography & Tactile CTAs */}
+    <section className="hero-overlay-stage">
+      {/* Left: Pure Editorial Typography floating over the open 100vw 3D world */}
       <div className="hero-copy">
         <div className="hero-season">
           <span className="status-dot" />
-          SEASON 01 · NIGERIAN KNOWLEDGE &amp; 3D CHESS
+          SEASON 01 · NIGERIAN INTELLECT &amp; 3D CHESS
         </div>
 
         <h1 className="hero-headline">
@@ -62,8 +55,8 @@ export function ArenaHome({
         </h1>
 
         <p className="hero-sub">
-          Where intellectual Nigerian trivia meets grandmaster 3D chess. Compete against tactical AI
-          or active players online in real time.
+          Intellectual Nigerian trivia meets sculpted 3D chess. Outthink our tactical AI or duel
+          active players live.
         </p>
 
         <div className="hero-cta-row">
@@ -71,10 +64,10 @@ export function ArenaHome({
             PLAY TRIVIA <ArrowUpRight size={17} />
           </button>
           <button type="button" className="btn btn-brass" onClick={onGoChess}>
-            <Crown size={16} /> LIVE CHESS
+            <Crown size={16} /> ENTER 3D CHESS
           </button>
           <button type="button" className="btn btn-secondary" onClick={onQuickMatchChess}>
-            <Swords size={15} /> {activePlayers.length} ONLINE
+            <Swords size={15} /> {activePlayers.length} ACTIVE
           </button>
         </div>
 
@@ -94,54 +87,9 @@ export function ArenaHome({
         </div>
       </div>
 
-      {/* Right: Full-Bleed Lightweight Interactive 3D Diorama */}
-      <div className="hero-3d-stage">
-        <ErrorBoundary3D
-          fallback={
-            <div className="hero-css3d-stage" aria-hidden="true">
-              <div className="css3d-board-slab" onClick={onGoChess}>
-                {Array.from({ length: 16 }).map((_, idx) => (
-                  <span
-                    key={idx}
-                    className={`css3d-sq ${(Math.floor(idx / 4) + (idx % 4)) % 2 === 1 ? 'dark' : ''}`}
-                  />
-                ))}
-                <div className="css3d-crystal">
-                  <span>9J</span>
-                </div>
-              </div>
-            </div>
-          }
-        >
-          <Suspense
-            fallback={
-              <div className="hero-css3d-stage" aria-hidden="true">
-                <div className="css3d-board-slab">
-                  {Array.from({ length: 16 }).map((_, idx) => (
-                    <span
-                      key={idx}
-                      className={`css3d-sq ${(Math.floor(idx / 4) + (idx % 4)) % 2 === 1 ? 'dark' : ''}`}
-                    />
-                  ))}
-                  <div className="css3d-crystal">
-                    <span>9J</span>
-                  </div>
-                </div>
-              </div>
-            }
-          >
-            <HeroScene3D
-              theme={theme}
-              tier={tier}
-              onSelectTrivia={onGoTrivia}
-              onSelectChess={onGoChess}
-            />
-          </Suspense>
-        </ErrorBoundary3D>
-        <span className="hero-3d-caption">
-          {tier === 'css' ? 'CSS 3D LITE MODE' : 'INTERACTIVE 3D · DRAG TO ORBIT'}
-        </span>
-      </div>
+      <span className="hero-orbit-hint">
+        {tier === 'css' ? 'CSS 3D LITE MODE' : 'DRAG ANYWHERE TO ORBIT 3D SCENE'}
+      </span>
 
       {/* Floating Compact Live Challengers Ticker (Desktop bottom-right) */}
       <aside className="live-ticker-float" aria-label="Live active players">
