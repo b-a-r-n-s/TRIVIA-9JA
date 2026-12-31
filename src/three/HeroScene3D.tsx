@@ -64,15 +64,15 @@ export function HeroScene3D({
 
     // Balanced studio lighting + crisp key shadows
     const hemi = new THREE.HemisphereLight(
-      theme === 'dark' ? 0xd9f2e6 : 0xfffcf5,
-      theme === 'dark' ? 0x0a130e : 0xcfc4b0,
+      theme === 'dark' ? 0xd9f2e6 : 0xf8fafc,
+      theme === 'dark' ? 0x0a130e : 0xcbd5e1,
       theme === 'dark' ? 0.55 : 0.95,
     )
     scene.add(hemi)
 
     const keyLight = new THREE.DirectionalLight(
-      theme === 'dark' ? 0xffe8bd : 0xfffaf0,
-      theme === 'dark' ? 2.2 : 1.85,
+      theme === 'dark' ? 0xffe8bd : 0xffffff,
+      theme === 'dark' ? 2.2 : 1.9,
     )
     keyLight.position.set(6.5, 11, 6.5)
     if (!lite) {
@@ -87,15 +87,15 @@ export function HeroScene3D({
     scene.add(keyLight)
 
     const emeraldRim = new THREE.PointLight(
-      theme === 'dark' ? 0x20eb99 : 0x62b88f,
-      theme === 'dark' ? 18 : 4,
+      theme === 'dark' ? 0x20eb99 : 0x34d399,
+      theme === 'dark' ? 18 : 5,
       20,
     )
     emeraldRim.position.set(-4, 4, -3.5)
     scene.add(emeraldRim)
 
     const goldKicker = new THREE.PointLight(
-      theme === 'dark' ? 0xf5bc51 : 0xffe4b8,
+      theme === 'dark' ? 0xf5bc51 : 0xe2e8f0,
       theme === 'dark' ? 12 : 4,
       18,
     )

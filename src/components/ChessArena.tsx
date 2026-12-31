@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ArrowRight, Bot, Crown, Link2, Swords, Users } from 'lucide-react'
+import { ArrowRight, Bot, ChevronDown, ChevronUp, Crown, Link2, Swords, Users } from 'lucide-react'
 import {
   api,
   type ActivePlayer,
@@ -12,17 +12,17 @@ import { ChessBoard, type LocalAiConfig } from './ChessBoard'
 import { renderAvatar } from './ChessPieces'
 
 const ONLINE_TIME_CONTROLS = [
-  { id: '1+0', label: 'Bullet' },
-  { id: '3+2', label: 'Blitz' },
-  { id: '5+0', label: 'Blitz' },
-  { id: '10+0', label: 'Rapid' },
+  { id: '1+0', label: '1+0 · Bullet' },
+  { id: '3+2', label: '3+2 · Blitz' },
+  { id: '5+0', label: '5+0 · Blitz' },
+  { id: '10+0', label: '10+0 · Rapid' },
 ]
 
 const AI_TIME_CONTROLS = [
+  { id: '3+2', label: '3+2 · Blitz', sec: 180, inc: 2 },
+  { id: '5+0', label: '5+0 · Blitz', sec: 300, inc: 0 },
+  { id: '10+0', label: '10+0 · Rapid', sec: 600, inc: 0 },
   { id: 'untimed', label: 'Untimed', sec: 0, inc: 0 },
-  { id: '3+2', label: '3+2', sec: 180, inc: 2 },
-  { id: '5+0', label: '5+0', sec: 300, inc: 0 },
-  { id: '10+0', label: '10+0', sec: 600, inc: 0 },
 ]
 
 export function ChessArena({
@@ -32,6 +32,7 @@ export function ChessArena({
   initialInviteCode,
   initialTargetUserId,
   autoQuickMatch,
+  exitMatchSignal,
   onClearAutoActions,
   onCoinsChange,
   onSessionRefresh,
@@ -43,11 +44,15 @@ export function ChessArena({
   initialInviteCode?: string | null
   initialTargetUserId?: string | null
   autoQuickMatch?: boolean
+  exitMatchSignal?: number
   onClearAutoActions: () => void
   onCoinsChange: (coins: number) => void
   onSessionRefresh: () => void
   onInMatchChange?: (inMatch: boolean) => void
 }) {
+  const [tab, setTab] = useState<'online' | 'computer'>('online')
+  const [showInviteBox, setShowInviteBox] = useState(false)
+
   const [activeOnlineGame, setActiveOnlineGame] = useState<ChessGameRecord | null>(null)
   const [activeAiConfig, setActiveAiConfig] = useState<LocalAiConfig | null>(null)
   const [aiSessionKey, setAiSessionKey] = useState(0)
@@ -72,13 +77,19 @@ export function ChessArena({
       setOpenGames(data.open_games)
       setActivePlayers(data.active_players)
       if (data.my_active_game && !activeOnlineGame && !activeAiConfig) {
-        // Keep available for resume or auto-resume if active
         if (data.my_active_game.status === 'active') {
           setActiveOnlineGame(data.my_active_game)
         }
       }
     } catch {}
   }
+
+  // Exit active chess match when browser Back button triggers exitMatchSignal
+  useEffect(() => {
+    if (!exitMatchSignal) return
+    setActiveOnlineGame(null)
+    setActiveAiConfig(null)
+  }, [exitMatchSignal])
 
   useEffect(() => {
     onInMatchChange?.(Boolean(activeOnlineGame || activeAiConfig))
@@ -92,7 +103,6 @@ export function ChessArena({
     return () => window.clearInterval(id)
   }, [activeOnlineGame, activeAiConfig])
 
-  // Handle deep-link ?chess=CODE, Quick Match shortcut, or direct player challenge
   useEffect(() => {
     if (initialInviteCode) {
       onClearAutoActions()
@@ -188,7 +198,7 @@ export function ChessArena({
   }
 
   const startAiGame = (override?: LocalAiConfig) => {
-    const tcObj = AI_TIME_CONTROLS.find(t => t.id === aiTc) ?? AI_TIME_CONTROLS[1]
+    const tcObj = AI_TIME_CONTROLS.find(t => t.id === aiTc) ?? AI_TIME_CONTROLS[0]
     const resolvedColor: 'w' | 'b' =
       override?.playerColor ?? (aiColor === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : aiColor)
     setAiSessionKey(k => k + 1)
@@ -242,111 +252,140 @@ export function ChessArena({
   )
 
   return (
-    <div>
-      <div className="section-header" style={{ flexWrap: 'wrap' }}>
+    <div className="chess-lobby-compact">
+      <div className="section-header" style={{ flexWrap: 'wrap', marginBottom: 18 }}>
         <div>
-          <span className="eyebrow brass">CHESS</span>
+          <span className="eyebrow">CHESS</span>
           <h1 className="h2-section" style={{ marginTop: 4 }}>
             Play Chess.
           </h1>
         </div>
         <span className="pillar-tag brass">
           <Crown size={12} style={{ marginRight: 5, verticalAlign: '-1px' }} />
-          {session.progress.chess_elo} ELO ({session.progress.chess_wins}W-{session.progress.chess_losses}L)
+          {session.progress.chess_elo} ELO
         </span>
+      </div>
+
+      {/* Clean 2-tab mode switcher — keeps the screen focused and uncluttered */}
+      <div className="segmented-tabs" role="tablist" aria-label="Chess mode">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'online'}
+          className={`segmented-tab ${tab === 'online' ? 'active' : ''}`}
+          onClick={() => setTab('online')}
+        >
+          <Swords size={15} /> Live Players
+          {activePlayers.length > 0 && <span className="tab-count">{activePlayers.length}</span>}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'computer'}
+          className={`segmented-tab ${tab === 'computer' ? 'active' : ''}`}
+          onClick={() => setTab('computer')}
+        >
+          <Bot size={15} /> vs Computer
+        </button>
       </div>
 
       {error && <div className="alert alert-error">{error}</div>}
 
-      <div className="chess-hub-grid">
-        {/* Left: Play vs Anyone Active (Online Matchmaking + Live Lobby) */}
+      {tab === 'online' ? (
         <section className="panel">
-          <div className="section-header" style={{ marginBottom: 6 }}>
-            <div>
-              <span className="eyebrow">ONLINE</span>
-              <h2 className="h3-card" style={{ marginTop: 4 }}>
-                Live Players
-              </h2>
-            </div>
-            <Swords size={20} color="var(--emerald-hi)" />
-          </div>
-          <p className="muted" style={{ fontSize: 14, margin: 0 }}>
-            Match with anyone active or send a private invite link.
-          </p>
-
-          <div className="tc-grid">
-            {ONLINE_TIME_CONTROLS.map(tc => (
-              <button
-                key={tc.id}
-                type="button"
-                className={`tc-btn ${onlineTc === tc.id ? 'active' : ''}`}
-                onClick={() => setOnlineTc(tc.id)}
+          <div className="compact-form-row">
+            <div className="field" style={{ margin: 0 }}>
+              <label htmlFor="online-tc-select">Time control</label>
+              <select
+                id="online-tc-select"
+                className="studio-select"
+                value={onlineTc}
+                onChange={e => setOnlineTc(e.target.value)}
               >
-                <strong>{tc.id}</strong>
-                <small>{tc.label}</small>
-              </button>
-            ))}
-          </div>
+                {ONLINE_TIME_CONTROLS.map(tc => (
+                  <option key={tc.id} value={tc.id}>
+                    {tc.label}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-          <div className="chess-quick-actions">
             <button
               type="button"
               className="btn btn-primary"
               disabled={busy}
               onClick={() => void handleQuickMatch(onlineTc)}
+              style={{ alignSelf: 'end' }}
             >
-              <Swords size={16} /> {busy ? 'Matching…' : `Quick Match (${onlineTc})`}
-            </button>
-            <button type="button" className="btn btn-secondary" disabled={busy} onClick={handleCreatePrivate}>
-              <Link2 size={15} /> Private Link
+              <Swords size={16} /> {busy ? 'Matching…' : 'Quick Match'}
             </button>
           </div>
 
-          {/* Join private code */}
-          <div style={{ display: 'flex', gap: 8, marginTop: 14 }}>
-            <input
-              className="input"
-              maxLength={8}
-              placeholder="Have a chess invite code?"
-              value={joinCode}
-              onChange={e => setJoinCode(e.target.value.replace(/[^a-zA-Z0-9]/g, '').toUpperCase())}
-              style={{ fontFamily: 'var(--font-mono)', letterSpacing: '0.1em' }}
-            />
+          {/* Collapsible Private Invite / Join Code section */}
+          <div className="collapsible-bar">
             <button
               type="button"
-              className="btn btn-secondary"
-              disabled={busy || joinCode.trim().length < 6}
-              onClick={handleJoinByCode}
+              className="collapsible-trigger"
+              onClick={() => setShowInviteBox(v => !v)}
             >
-              Join
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                <Link2 size={14} /> Private link or invite code
+              </span>
+              {showInviteBox ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
             </button>
+
+            {showInviteBox && (
+              <div className="collapsible-content">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm btn-block"
+                  disabled={busy}
+                  onClick={handleCreatePrivate}
+                >
+                  <Link2 size={14} /> Create Private Link &amp; QR
+                </button>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <input
+                    className="input"
+                    maxLength={8}
+                    placeholder="Enter 6-letter code"
+                    value={joinCode}
+                    onChange={e => setJoinCode(e.target.value.replace(/[^a-zA-Z0-9]/g, '').toUpperCase())}
+                    style={{ fontFamily: 'var(--font-mono)', letterSpacing: '0.1em' }}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={busy || joinCode.trim().length < 6}
+                    onClick={handleJoinByCode}
+                  >
+                    Join
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
-          {/* Open Seeks & Active Online Players */}
-          <div style={{ marginTop: 24, paddingTop: 18, borderTop: '1px solid var(--border)' }}>
+          {/* Open Challenges & Active Players */}
+          <div style={{ marginTop: 20, paddingTop: 18, borderTop: '1px solid var(--border)' }}>
             <div className="section-header" style={{ marginBottom: 10 }}>
-              <span className="eyebrow">OPEN CHALLENGES ({joinableGames.length})</span>
-              <span className="muted" style={{ fontSize: 12, fontFamily: 'var(--font-mono)' }}>
-                {activePlayers.length} ONLINE NOW
-              </span>
+              <span className="eyebrow">ACTIVE NOW ({activePlayers.length})</span>
+              <Users size={15} color="var(--ink-muted)" />
             </div>
 
             {joinableGames.length > 0 && (
-              <div className="active-list" style={{ marginBottom: 14 }}>
+              <div className="active-list" style={{ marginBottom: 10 }}>
                 {joinableGames.map(g => (
                   <div key={g.id} className="active-row" style={{ borderColor: 'var(--emerald)' }}>
                     <div className="active-user">
                       <div className="avatar-circle md">{renderAvatar(g.host_avatar)}</div>
                       <div className="active-user-meta">
                         <strong>
-                          {g.host_name}{' '}
-                          {g.invited_user_id === session.user.id && (
-                            <span style={{ color: 'var(--brass-hi)' }}>· Challenged You!</span>
-                          )}
+                          {g.host_name}
+                          {g.invited_user_id === session.user.id ? ' · Challenged you' : ''}
                         </strong>
                         <small>
-                          <span className="status-dot seeking" />
-                          {g.time_control} · {g.host_elo} ELO
+                          <span className="status-dot seeking" /> {g.time_control} · {g.host_elo} ELO
                         </small>
                       </div>
                     </div>
@@ -363,15 +402,10 @@ export function ChessArena({
               </div>
             )}
 
-            <div className="section-header" style={{ marginBottom: 10 }}>
-              <span className="eyebrow">ACTIVE PLAYERS IN ARENA</span>
-              <Users size={15} color="var(--ink-muted)" />
-            </div>
-
             {othersOnline.length === 0 ? (
               <p className="muted" style={{ fontSize: 13, margin: 0 }}>
-                No other players are idle in the lobby right this second—tap <strong>Quick Match</strong> or{' '}
-                <strong>Private Link</strong> to open a live board and invite a friend, or sharpen up vs our AI on the right.
+                No one else is waiting right now. Start a <strong>Quick Match</strong> or switch to{' '}
+                <strong>vs Computer</strong>.
               </p>
             ) : (
               <div className="active-list">
@@ -382,8 +416,7 @@ export function ChessArena({
                       <div className="active-user-meta">
                         <strong>{player.display_name}</strong>
                         <small>
-                          <span className={`status-dot ${player.presence_status}`} />
-                          {player.presence_status} · {player.chess_elo} ELO
+                          <span className={`status-dot ${player.presence_status}`} /> {player.chess_elo} ELO
                         </small>
                       </div>
                     </div>
@@ -401,88 +434,65 @@ export function ChessArena({
             )}
           </div>
         </section>
-
-        {/* Right: Play vs Computer (AI Studio) */}
+      ) : (
         <section className="panel">
-          <div className="section-header" style={{ marginBottom: 6 }}>
-            <div>
-              <span className="eyebrow brass">02 / PRACTICE &amp; EARN COINS</span>
-              <h2 className="h3-card" style={{ marginTop: 4 }}>
-                Play vs Computer
-              </h2>
+          <div className="compact-dropdown-grid">
+            <div className="field" style={{ margin: 0 }}>
+              <label htmlFor="ai-diff-select">Difficulty</label>
+              <select
+                id="ai-diff-select"
+                className="studio-select"
+                value={aiDiff}
+                onChange={e => setAiDiff(e.target.value as AiDifficulty)}
+              >
+                {(Object.keys(AI_LEVELS) as AiDifficulty[]).map(k => (
+                  <option key={k} value={k}>
+                    {AI_LEVELS[k].label} ({AI_LEVELS[k].elo} ELO · +{AI_LEVELS[k].reward} coins)
+                  </option>
+                ))}
+              </select>
             </div>
-            <Bot size={20} color="var(--brass)" />
+
+            <div className="field" style={{ margin: 0 }}>
+              <label htmlFor="ai-side-select">Play as</label>
+              <select
+                id="ai-side-select"
+                className="studio-select"
+                value={aiColor}
+                onChange={e => setAiColor(e.target.value as 'w' | 'b' | 'random')}
+              >
+                <option value="w">White</option>
+                <option value="random">Random</option>
+                <option value="b">Black</option>
+              </select>
+            </div>
+
+            <div className="field" style={{ margin: 0 }}>
+              <label htmlFor="ai-tc-select">Clock</label>
+              <select
+                id="ai-tc-select"
+                className="studio-select"
+                value={aiTc}
+                onChange={e => setAiTc(e.target.value)}
+              >
+                {AI_TIME_CONTROLS.map(tc => (
+                  <option key={tc.id} value={tc.id}>
+                    {tc.label}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
-          <p className="muted" style={{ fontSize: 14, margin: 0 }}>
-            Test openings and tactics against four Alpha-Beta AI personalities. Beat higher tiers to earn up to +40 coins.
+
+          <p className="muted" style={{ fontSize: 13, margin: '14px 0 18px' }}>
+            {AI_LEVELS[aiDiff].tagline}.
           </p>
 
-          <div className="diff-grid">
-            {(Object.keys(AI_LEVELS) as AiDifficulty[]).map(key => {
-              const info = AI_LEVELS[key]
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  className={`diff-card ${aiDiff === key ? 'active' : ''}`}
-                  onClick={() => setAiDiff(key)}
-                >
-                  <div className="diff-card-head">
-                    <strong>{info.label}</strong>
-                    <span>{info.elo}</span>
-                  </div>
-                  <p>{info.tagline}</p>
-                </button>
-              )
-            })}
-          </div>
-
-          <div className="field">
-            <label>Play as</label>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
-              {[
-                { id: 'w' as const, label: 'White ♔' },
-                { id: 'random' as const, label: 'Random' },
-                { id: 'b' as const, label: 'Black ♚' },
-              ].map(opt => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  className={`tc-btn ${aiColor === opt.id ? 'active' : ''}`}
-                  onClick={() => setAiColor(opt.id)}
-                >
-                  <strong style={{ fontSize: 13 }}>{opt.label}</strong>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="field">
-            <label>Clock</label>
-            <div className="tc-grid" style={{ margin: 0 }}>
-              {AI_TIME_CONTROLS.map(tc => (
-                <button
-                  key={tc.id}
-                  type="button"
-                  className={`tc-btn ${aiTc === tc.id ? 'active' : ''}`}
-                  onClick={() => setAiTc(tc.id)}
-                >
-                  <strong style={{ fontSize: 13 }}>{tc.label}</strong>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <button
-            type="button"
-            className="btn btn-brass btn-block"
-            style={{ marginTop: 18 }}
-            onClick={() => startAiGame()}
-          >
-            Start vs {AI_LEVELS[aiDiff].label} (+{AI_LEVELS[aiDiff].reward} coins) <ArrowRight size={16} />
+          <button type="button" className="btn btn-primary btn-block" onClick={() => startAiGame()}>
+            Start Match vs {AI_LEVELS[aiDiff].label} <ArrowRight size={16} />
           </button>
         </section>
-      </div>
+      )}
     </div>
   )
 }

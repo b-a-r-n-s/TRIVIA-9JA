@@ -1,26 +1,47 @@
 import type { ReactNode } from 'react'
 
-export const AVATARS: Array<{ id: string; emoji: string; label: string }> = [
-  { id: 'eagle', emoji: '🦅', label: 'Naija Eagle' },
-  { id: 'lion', emoji: '🦁', label: 'Savanna Lion' },
-  { id: 'crown', emoji: '👑', label: 'Oba Crown' },
-  { id: 'drum', emoji: '🪘', label: 'Talking Drum' },
-  { id: 'knight', emoji: '♞', label: 'Grandmaster' },
-  { id: 'star', emoji: '⭐', label: 'Golden Star' },
-  { id: 'fire', emoji: '🔥', label: 'Arena Flame' },
-  { id: 'gem', emoji: '💎', label: 'Naija Gem' },
+export const AVATARS: Array<{ id: string; label: string; bg: string; fg: string }> = [
+  { id: 'slate', label: 'Graphite', bg: '#334155', fg: '#e2e8f0' },
+  { id: 'emerald', label: 'Emerald', bg: '#065f46', fg: '#d1fae5' },
+  { id: 'gold', label: 'Gold', bg: '#785414', fg: '#fef3c7' },
+  { id: 'obsidian', label: 'Obsidian', bg: '#111827', fg: '#cbd5e1' },
+  { id: 'steel', label: 'Steel', bg: '#475569', fg: '#f1f5f9' },
+  { id: 'pine', label: 'Pine', bg: '#14532d', fg: '#dcfce7' },
 ]
 
+/** Standard full-bleed human bust portrait silhouette (shoulders meet bottom of circular frame) */
+export function HumanBustSvg({
+  bg = '#334155',
+  fg = '#e2e8f0',
+}: {
+  bg?: string
+  fg?: string
+}) {
+  return (
+    <svg
+      viewBox="0 0 40 40"
+      width="100%"
+      height="100%"
+      aria-hidden="true"
+      style={{ display: 'block' }}
+    >
+      <rect width="40" height="40" fill={bg} />
+      <circle cx="20" cy="14.5" r="7" fill={fg} />
+      <path
+        d="M5.5 40c.9-7.8 6.8-12.5 14.5-12.5S33.6 32.2 34.5 40H5.5Z"
+        fill={fg}
+      />
+    </svg>
+  )
+}
+
 export function renderAvatar(avatarUrl?: string | null): ReactNode {
-  if (!avatarUrl) return '🦅'
-  if (avatarUrl.startsWith('emoji:')) {
-    const id = avatarUrl.slice(6)
-    return AVATARS.find(a => a.id === id)?.emoji ?? '🦅'
-  }
-  if (avatarUrl.startsWith('data:image/') || avatarUrl.startsWith('https://')) {
+  if (avatarUrl && (avatarUrl.startsWith('data:image/') || avatarUrl.startsWith('https://'))) {
     return <img src={avatarUrl} alt="" />
   }
-  return '🦅'
+  const presetId = avatarUrl?.startsWith('bust:') ? avatarUrl.slice(5) : null
+  const preset = (presetId ? AVATARS.find(a => a.id === presetId) : null) ?? AVATARS[0]
+  return <HumanBustSvg bg={preset.bg} fg={preset.fg} />
 }
 
 /**

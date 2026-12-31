@@ -482,7 +482,7 @@ export function ChessBoard({
     const ai = AI_LEVELS[aiConfig?.difficulty ?? 'club']
     return {
       name: isHuman ? session.profile.display_name : `${ai.label} Bot`,
-      avatar: isHuman ? session.profile.avatar_url : 'emoji:knight',
+      avatar: isHuman ? session.profile.avatar_url : 'bust:obsidian',
       sub: isHuman ? `${session.progress.chess_elo} ELO` : `${ai.elo} AI`,
       ms: color === 'w' ? localWhiteMs : localBlackMs,
       showClock: (aiConfig?.initialSeconds ?? 0) > 0,

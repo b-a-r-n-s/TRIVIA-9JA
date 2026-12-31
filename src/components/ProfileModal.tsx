@@ -189,15 +189,27 @@ export function ProfileModal({
               </div>
             </div>
 
-            <div className="avatar-grid">
+            <div className="avatar-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
               {AVATARS.map(a => (
                 <button
                   key={a.id}
                   type="button"
-                  className={`avatar-opt ${avatarUrl === `emoji:${a.id}` ? 'selected' : ''}`}
-                  onClick={() => setAvatarUrl(`emoji:${a.id}`)}
+                  className={`avatar-opt ${avatarUrl === `bust:${a.id}` ? 'selected' : ''}`}
+                  onClick={() => setAvatarUrl(`bust:${a.id}`)}
                 >
-                  <span>{a.emoji}</span>
+                  <span
+                    style={{
+                      width: 34,
+                      height: 34,
+                      borderRadius: '50%',
+                      margin: '0 auto',
+                      display: 'grid',
+                      placeItems: 'center',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    {renderAvatar(`bust:${a.id}`)}
+                  </span>
                   <small>{a.label}</small>
                 </button>
               ))}
