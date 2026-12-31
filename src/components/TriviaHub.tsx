@@ -29,14 +29,14 @@ export function TriviaHub({
 
   return (
     <div>
-      <div className="section-header" style={{ marginBottom: 8 }}>
+      <div className="section-header" style={{ marginBottom: 8, flexWrap: 'wrap' }}>
         <div>
           <span className="eyebrow">TRIVIA 9JA</span>
           <h1 className="h2-section" style={{ marginTop: 4 }}>
-            Choose your arena.
+            Pick a mode.
           </h1>
         </div>
-        <span className="pillar-tag emerald">ENGLISH · MORE LANGUAGES SOON</span>
+        <span className="pillar-tag emerald">ENGLISH</span>
       </div>
 
       <div className="mode-tabs-grid">
@@ -49,10 +49,10 @@ export function TriviaHub({
             <Brain size={20} color="var(--emerald-hi)" />
             <span className="pillar-tag emerald">2 MIN · 10 Qs</span>
           </div>
-          <h3>Solo Mastery</h3>
-          <p>Progress through 10 curated tiers of Nigerian knowledge. Score 6/10+ to unlock the next level.</p>
+          <h3>Solo</h3>
+          <p>10 progressive levels across Nigerian history, culture, and science. Score 6/10+ to advance.</p>
           <span style={{ color: 'var(--emerald-hi)', fontWeight: 700, fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 'auto' }}>
-            Continue Level {Math.min(current_level, 10)} <ArrowRight size={14} />
+            Level {Math.min(current_level, 10)} <ArrowRight size={14} />
           </span>
         </button>
 
@@ -61,10 +61,10 @@ export function TriviaHub({
             <Trophy size={20} color="var(--brass)" />
             <span className="pillar-tag brass">3 MIN · RANKED</span>
           </div>
-          <h3>Community Ranked</h3>
-          <p>Take on a randomized national sprint and claim your rank on the live Community leaderboard.</p>
+          <h3>Community</h3>
+          <p>10 randomized questions against the clock. Your best run sets your spot on the leaderboard.</p>
           <span style={{ color: 'var(--brass-hi)', fontWeight: 700, fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 'auto' }}>
-            Start Ranked Sprint <ArrowRight size={14} />
+            Start Ranked <ArrowRight size={14} />
           </span>
         </button>
 
@@ -73,10 +73,10 @@ export function TriviaHub({
             <Users size={20} color="var(--ink-2)" />
             <span className="pillar-tag">90 SEC · 1v1</span>
           </div>
-          <h3>Play with a Friend</h3>
-          <p>Share an invite link or QR code. Both players get identical questions—highest score wins +30 coins.</p>
+          <h3>Friend Match</h3>
+          <p>Send a code or QR link. Same questions, 90 seconds—highest score wins +30 coins.</p>
           <span style={{ color: 'var(--ink)', fontWeight: 700, fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 'auto' }}>
-            Open Private Lobby <ArrowRight size={14} />
+            Create or Join <ArrowRight size={14} />
           </span>
         </button>
       </div>

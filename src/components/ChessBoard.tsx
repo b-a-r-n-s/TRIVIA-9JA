@@ -9,9 +9,11 @@ import {
   Flag,
   Grid2x2,
   Handshake,
+  List,
   RefreshCw,
   RotateCcw,
   Share2,
+  X,
   XCircle,
 } from 'lucide-react'
 import { api, type ChessGameRecord, type ChessMoveRecord, type SessionBundle } from '../lib/api'
@@ -92,6 +94,7 @@ export function ChessBoard({
 
   const [boardView, setBoardView] = useState<'3d' | '2d'>(() => (tier === 'css' ? '2d' : '3d'))
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('iso')
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false)
 
   // Local AI state
   const [localFen, setLocalFen] = useState(() => new Chess().fen())
@@ -673,7 +676,7 @@ export function ChessBoard({
         </div>
       </div>
 
-      {/* FLOATING HUD: Bottom-Left Your Clock */}
+      {/* FLOATING HUD: Bottom-Left Your Clock + Mobile Sheet Trigger */}
       <div className="hud-bottom-left">
         <div className={`hud-player-card ${!isGameOver && turn === bottomColor ? 'active-turn' : ''}`}>
           <div className="avatar-circle">{renderAvatar(bottomPlayer.avatar)}</div>
@@ -699,6 +702,15 @@ export function ChessBoard({
             </span>
           )}
         </div>
+
+        <button
+          type="button"
+          className="hud-pill-btn mobile-moves-trigger"
+          onClick={() => setMobileSheetOpen(o => !o)}
+          aria-label="Open move log and match actions"
+        >
+          <List size={15} /> {moves.length}
+        </button>
       </div>
 
       {/* FLOATING HUD: Top-Right Camera Presets & 3D/2D Switch */}
@@ -752,8 +764,20 @@ export function ChessBoard({
         </button>
       </div>
 
-      {/* FLOATING HUD: Right Move Tape & Actions */}
-      <aside className="hud-right-rail">
+      {/* FLOATING HUD: Right Move Tape & Actions (slide-up drawer on mobile <= 980px) */}
+      <aside className={`hud-right-rail ${mobileSheetOpen || isGameOver ? 'mobile-open' : ''}`}>
+        <div className="mobile-sheet-header">
+          <span className="eyebrow">{isGameOver ? 'MATCH RESULT' : `MOVES (${moves.length})`}</span>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => setMobileSheetOpen(false)}
+            aria-label="Close match panel"
+          >
+            <X size={15} />
+          </button>
+        </div>
+
         {isGameOver ? (
           <div className="hud-glass-card" style={{ borderColor: 'var(--brass)' }}>
             <span className="eyebrow brass">{(finalReason || 'finished').toUpperCase()}</span>
