@@ -1,27 +1,36 @@
 import type { ReactNode } from 'react'
 
 export const AVATARS: Array<{ id: string; label: string; bg: string; fg: string }> = [
-  { id: 'slate', label: 'Graphite', bg: 'rgba(148, 163, 184, 0.16)', fg: 'currentColor' },
-  { id: 'emerald', label: 'Emerald', bg: 'rgba(16, 185, 129, 0.18)', fg: '#24d68c' },
-  { id: 'gold', label: 'Gold', bg: 'rgba(217, 167, 76, 0.18)', fg: '#e5ba6c' },
-  { id: 'obsidian', label: 'Obsidian', bg: 'rgba(15, 23, 42, 0.55)', fg: '#e2e8f0' },
-  { id: 'steel', label: 'Steel', bg: 'rgba(71, 85, 105, 0.25)', fg: '#cbd5e1' },
-  { id: 'pine', label: 'Pine', bg: 'rgba(14, 126, 80, 0.24)', fg: '#6ee7b7' },
+  { id: 'slate', label: 'Graphite', bg: '#334155', fg: '#e2e8f0' },
+  { id: 'emerald', label: 'Emerald', bg: '#065f46', fg: '#d1fae5' },
+  { id: 'gold', label: 'Gold', bg: '#785414', fg: '#fef3c7' },
+  { id: 'obsidian', label: 'Obsidian', bg: '#111827', fg: '#cbd5e1' },
+  { id: 'steel', label: 'Steel', bg: '#475569', fg: '#f1f5f9' },
+  { id: 'pine', label: 'Pine', bg: '#14532d', fg: '#dcfce7' },
 ]
 
-/** Standard minimalist human bust silhouette SVG */
-export function HumanBustSvg({ color = 'currentColor' }: { color?: string }) {
+/** Standard full-bleed human bust portrait silhouette (shoulders meet bottom of circular frame) */
+export function HumanBustSvg({
+  bg = '#334155',
+  fg = '#e2e8f0',
+}: {
+  bg?: string
+  fg?: string
+}) {
   return (
     <svg
-      viewBox="0 0 24 24"
-      width="62%"
-      height="62%"
-      fill={color}
+      viewBox="0 0 40 40"
+      width="100%"
+      height="100%"
       aria-hidden="true"
       style={{ display: 'block' }}
     >
-      <circle cx="12" cy="8.2" r="4" />
-      <path d="M4.2 20.4c.5-3.8 3.6-6.4 7.8-6.4s7.3 2.6 7.8 6.4a.8.8 0 0 1-.8.9H5a.8.8 0 0 1-.8-.9Z" />
+      <rect width="40" height="40" fill={bg} />
+      <circle cx="20" cy="14.5" r="7" fill={fg} />
+      <path
+        d="M5.5 40c.9-7.8 6.8-12.5 14.5-12.5S33.6 32.2 34.5 40H5.5Z"
+        fill={fg}
+      />
     </svg>
   )
 }
@@ -31,24 +40,8 @@ export function renderAvatar(avatarUrl?: string | null): ReactNode {
     return <img src={avatarUrl} alt="" />
   }
   const presetId = avatarUrl?.startsWith('bust:') ? avatarUrl.slice(5) : null
-  const preset = presetId ? AVATARS.find(a => a.id === presetId) : null
-  if (preset) {
-    return (
-      <span
-        style={{
-          width: '100%',
-          height: '100%',
-          display: 'grid',
-          placeItems: 'center',
-          background: preset.bg,
-          color: preset.fg,
-        }}
-      >
-        <HumanBustSvg color={preset.fg} />
-      </span>
-    )
-  }
-  return <HumanBustSvg />
+  const preset = (presetId ? AVATARS.find(a => a.id === presetId) : null) ?? AVATARS[0]
+  return <HumanBustSvg bg={preset.bg} fg={preset.fg} />
 }
 
 /**
