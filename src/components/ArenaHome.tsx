@@ -1,177 +1,184 @@
-import { ArrowRight, Brain, Crown, Swords, Trophy, Users } from 'lucide-react'
+import { lazy, Suspense, useState } from 'react'
+import { ArrowUpRight, ChevronDown, ChevronUp, Crown, Radio, Swords } from 'lucide-react'
 import type { ActivePlayer, SessionBundle } from '../lib/api'
+import type { RenderTier } from '../three/deviceTier'
+import { ErrorBoundary3D } from '../three/ErrorBoundary3D'
 import { renderAvatar } from './ChessPieces'
+
+const HeroScene3D = lazy(() =>
+  import('../three/HeroScene3D').then(m => ({ default: m.HeroScene3D })),
+)
 
 export function ArenaHome({
   session,
+  theme,
+  tier,
   activePlayers,
-  onGoTrivia,
   onStartSolo,
-  onStartCommunity,
-  onStartFriendTrivia,
+  onGoTrivia,
   onGoChess,
   onQuickMatchChess,
   onChallengePlayer,
-  onGoRankings,
 }: {
   session: SessionBundle
+  theme: 'dark' | 'light'
+  tier: RenderTier
   activePlayers: ActivePlayer[]
-  onGoTrivia: () => void
   onStartSolo: () => void
-  onStartCommunity: () => void
-  onStartFriendTrivia: () => void
+  onGoTrivia: () => void
   onGoChess: () => void
   onQuickMatchChess: () => void
   onChallengePlayer: (userId: string) => void
-  onGoRankings: () => void
 }) {
+  const [tickerOpen, setTickerOpen] = useState(true)
   const accuracy = session.progress.total_answered
     ? Math.round((session.progress.total_correct / session.progress.total_answered) * 100)
     : 0
-  const othersOnline = activePlayers.filter(p => !p.is_self)
+  const others = activePlayers.filter(p => !p.is_self)
 
   return (
-    <div>
-      {/* Editorial Hero */}
-      <section className="home-hero">
-        <div>
-          <span className="eyebrow">NIGERIAN KNOWLEDGE &amp; TACTICAL CHESS</span>
-          <h1 className="h1-hero">
-            Sharpen the mind.
-            <br />
-            Outplay the room.
-          </h1>
-          <p className="lede">
-            Master 10 progressive levels of Nigerian history, culture, and science—or jump straight
-            into Blitz Chess against our tactical AI and live active players.
-          </p>
-          <div className="hero-actions">
-            <button type="button" className="btn btn-primary" onClick={onStartSolo}>
-              <Brain size={17} /> Play Solo Trivia <ArrowRight size={16} />
-            </button>
-            <button type="button" className="btn btn-brass" onClick={onGoChess}>
-              <Crown size={17} /> Enter Chess Arena <ArrowRight size={16} />
-            </button>
-          </div>
+    <section className="hero-spatial">
+      {/* Left: Monumental Spatial Typography & Tactile CTAs */}
+      <div className="hero-copy">
+        <div className="hero-season">
+          <span className="status-dot" />
+          SEASON 01 · NIGERIAN KNOWLEDGE &amp; 3D CHESS
         </div>
 
-        <div className="stats-strip" aria-label="Your Arena Record">
-          <div className="stat-tile">
-            <span>Trivia Level</span>
+        <h1 className="hero-headline">
+          {theme === 'dark' ? (
+            <>
+              PLAY
+              <br />
+              BEYOND.
+            </>
+          ) : (
+            <>
+              SHARP MINDS.
+              <br />
+              LIVE BOARDS.
+            </>
+          )}
+        </h1>
+
+        <p className="hero-sub">
+          Where intellectual Nigerian trivia meets grandmaster 3D chess. Compete against tactical AI
+          or active players online in real time.
+        </p>
+
+        <div className="hero-cta-row">
+          <button type="button" className="btn btn-primary" onClick={onStartSolo}>
+            PLAY TRIVIA <ArrowUpRight size={17} />
+          </button>
+          <button type="button" className="btn btn-brass" onClick={onGoChess}>
+            <Crown size={16} /> LIVE CHESS
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={onQuickMatchChess}>
+            <Swords size={15} /> {activePlayers.length} ONLINE
+          </button>
+        </div>
+
+        <div className="hero-metrics-inline" aria-label="Player stats">
+          <div className="hero-metric">
             <strong>{Math.min(session.progress.current_level, 10)} / 10</strong>
+            <span>Trivia Level</span>
           </div>
-          <div className="stat-tile">
-            <span>Accuracy</span>
+          <div className="hero-metric">
             <strong>{accuracy}%</strong>
+            <span>Accuracy</span>
           </div>
-          <div className="stat-tile">
-            <span>Chess ELO</span>
+          <div className="hero-metric">
             <strong>{session.progress.chess_elo}</strong>
+            <span>Chess ELO</span>
           </div>
         </div>
-      </section>
+      </div>
 
-      {/* Two Flagship Pillars */}
-      <section className="pillars-grid" aria-label="Game Pillars">
-        <article className="pillar-card">
-          <div>
-            <div className="pillar-head">
-              <span className="eyebrow">01 / TRIVIA 9JA</span>
-              <span className="pillar-tag emerald">10 LEVELS + RANKED</span>
-            </div>
-            <div className="pillar-body" style={{ marginTop: 18 }}>
-              <h2>Nigerian Trivia Arena</h2>
-              <p>
-                Race the 2-minute clock across 10 curated mastery levels with real explanations and
-                lifelines, climb the national Community leaderboard, or duel a friend for 90 seconds.
-              </p>
-            </div>
-          </div>
-          <div className="pillar-actions">
-            <button type="button" className="btn btn-primary" onClick={onGoTrivia}>
-              Open Trivia Hub <ArrowRight size={15} />
-            </button>
-            <button type="button" className="btn btn-secondary" onClick={onStartCommunity}>
-              <Trophy size={15} /> Community Ranked
-            </button>
-            <button type="button" className="btn btn-secondary" onClick={onStartFriendTrivia}>
-              <Users size={15} /> Friend Duel
-            </button>
-          </div>
-        </article>
-
-        <article className="pillar-card">
-          <div>
-            <div className="pillar-head">
-              <span className="eyebrow brass">02 / TACTICAL CHESS</span>
-              <span className="pillar-tag brass">AI + LIVE ONLINE</span>
-            </div>
-            <div className="pillar-body" style={{ marginTop: 18 }}>
-              <h2>Live Chess Studio</h2>
-              <p>
-                Play sleek, distraction-free chess against four AI tiers (800–2000 ELO) or pair
-                instantly with active players online with Blitz &amp; Rapid clocks and ELO ratings.
-              </p>
-            </div>
-          </div>
-          <div className="pillar-actions">
-            <button type="button" className="btn btn-brass" onClick={onQuickMatchChess}>
-              <Swords size={15} /> Quick Match 3+2
-            </button>
-            <button type="button" className="btn btn-secondary" onClick={onGoChess}>
-              Play vs Computer / Lobby <ArrowRight size={15} />
-            </button>
-          </div>
-        </article>
-      </section>
-
-      {/* Live Online Presence + Rankings Teaser */}
-      <section className="home-lower">
-        <div className="panel">
-          <div className="section-header">
-            <div>
-              <span className="eyebrow">LIVE ARENA</span>
-              <h3 className="h3-card" style={{ marginTop: 4 }}>
-                Active Players Online ({activePlayers.length})
-              </h3>
-            </div>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={onGoChess}>
-              Open Lobby
-            </button>
-          </div>
-
-          {othersOnline.length === 0 ? (
-            <div className="active-row">
-              <div className="active-user">
-                <div className="avatar-circle md">{renderAvatar(session.profile.avatar_url)}</div>
-                <div className="active-user-meta">
-                  <strong>{session.profile.display_name} (You)</strong>
-                  <small>
-                    <span className="status-dot" /> Online · {session.progress.chess_elo} ELO
-                  </small>
+      {/* Right: Full-Bleed Lightweight Interactive 3D Diorama */}
+      <div className="hero-3d-stage">
+        <ErrorBoundary3D
+          fallback={
+            <div className="hero-css3d-stage" aria-hidden="true">
+              <div className="css3d-board-slab" onClick={onGoChess}>
+                {Array.from({ length: 16 }).map((_, idx) => (
+                  <span
+                    key={idx}
+                    className={`css3d-sq ${(Math.floor(idx / 4) + (idx % 4)) % 2 === 1 ? 'dark' : ''}`}
+                  />
+                ))}
+                <div className="css3d-crystal">
+                  <span>9J</span>
                 </div>
               </div>
-              <button type="button" className="btn btn-brass btn-sm" onClick={onQuickMatchChess}>
-                Seek Match
-              </button>
             </div>
-          ) : (
-            <div className="active-list">
-              {othersOnline.slice(0, 5).map(player => (
-                <div key={player.user_id} className="active-row">
+          }
+        >
+          <Suspense
+            fallback={
+              <div className="hero-css3d-stage" aria-hidden="true">
+                <div className="css3d-board-slab">
+                  {Array.from({ length: 16 }).map((_, idx) => (
+                    <span
+                      key={idx}
+                      className={`css3d-sq ${(Math.floor(idx / 4) + (idx % 4)) % 2 === 1 ? 'dark' : ''}`}
+                    />
+                  ))}
+                  <div className="css3d-crystal">
+                    <span>9J</span>
+                  </div>
+                </div>
+              </div>
+            }
+          >
+            <HeroScene3D
+              theme={theme}
+              tier={tier}
+              onSelectTrivia={onGoTrivia}
+              onSelectChess={onGoChess}
+            />
+          </Suspense>
+        </ErrorBoundary3D>
+        <span className="hero-3d-caption">
+          {tier === 'css' ? 'CSS 3D LITE MODE' : 'INTERACTIVE 3D · DRAG TO ORBIT'}
+        </span>
+      </div>
+
+      {/* Floating Compact Live Challengers Ticker (Desktop bottom-right) */}
+      <aside className="live-ticker-float" aria-label="Live active players">
+        <button
+          type="button"
+          className="live-ticker-head"
+          onClick={() => setTickerOpen(o => !o)}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+            <Radio size={13} color="var(--emerald-hi)" /> LIVE ARENA ({activePlayers.length})
+          </span>
+          {tickerOpen ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
+        </button>
+
+        {tickerOpen && (
+          <div className="live-ticker-body">
+            {others.length === 0 ? (
+              <div className="ticker-row">
+                <div className="active-user">
+                  <div className="avatar-circle">{renderAvatar(session.profile.avatar_url)}</div>
+                  <div className="active-user-meta">
+                    <strong>{session.profile.display_name}</strong>
+                    <small>{session.progress.chess_elo} ELO · Online</small>
+                  </div>
+                </div>
+                <button type="button" className="btn btn-primary btn-sm" onClick={onQuickMatchChess}>
+                  Seek
+                </button>
+              </div>
+            ) : (
+              others.slice(0, 3).map(player => (
+                <div key={player.user_id} className="ticker-row">
                   <div className="active-user">
-                    <div className="avatar-circle md">{renderAvatar(player.avatar_url)}</div>
+                    <div className="avatar-circle">{renderAvatar(player.avatar_url)}</div>
                     <div className="active-user-meta">
                       <strong>{player.display_name}</strong>
-                      <small>
-                        <span className={`status-dot ${player.presence_status}`} />
-                        {player.presence_status === 'seeking'
-                          ? 'Seeking match'
-                          : player.presence_status === 'in_game'
-                            ? 'In game'
-                            : 'Online'}{' '}
-                        · {player.chess_elo} ELO
-                      </small>
+                      <small>{player.chess_elo} ELO</small>
                     </div>
                   </div>
                   <button
@@ -179,35 +186,14 @@ export function ArenaHome({
                     className="btn btn-secondary btn-sm"
                     onClick={() => onChallengePlayer(player.user_id)}
                   >
-                    Challenge
+                    Play
                   </button>
                 </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="panel" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 18 }}>
-          <div>
-            <span className="eyebrow brass">NATIONAL STANDINGS</span>
-            <h3 className="h3-card" style={{ marginTop: 4 }}>
-              Two Leaderboards, One Identity
-            </h3>
-            <p className="muted" style={{ margin: '10px 0 0', fontSize: 14 }}>
-              Every Community Trivia sprint and rated online Chess match counts toward your unified
-              player profile and earns coins for lifelines and retries.
-            </p>
+              ))
+            )}
           </div>
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-            <button type="button" className="btn btn-secondary" onClick={onGoRankings}>
-              <Trophy size={15} /> View Rankings <ArrowRight size={15} />
-            </button>
-            <button type="button" className="btn btn-secondary" onClick={onStartFriendTrivia}>
-              Invite a Friend
-            </button>
-          </div>
-        </div>
-      </section>
-    </div>
+        )}
+      </aside>
+    </section>
   )
 }

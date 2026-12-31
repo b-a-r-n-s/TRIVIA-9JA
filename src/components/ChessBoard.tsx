@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { Chess, type Square } from 'chess.js'
 import QRCode from 'qrcode'
 import {
   ArrowLeft,
+  Box,
   Check,
   Copy,
   Flag,
+  Grid2x2,
   Handshake,
   RefreshCw,
   RotateCcw,
@@ -15,7 +17,13 @@ import {
 import { api, type ChessGameRecord, type ChessMoveRecord, type SessionBundle } from '../lib/api'
 import { AI_LEVELS, chooseAiMove, type AiDifficulty } from '../lib/chessAi'
 import { sfx } from '../lib/sound'
+import type { RenderTier } from '../three/deviceTier'
+import { ErrorBoundary3D } from '../three/ErrorBoundary3D'
 import { ChessPieceSvg, renderAvatar } from './ChessPieces'
+
+const PlayableChess3D = lazy(() =>
+  import('../three/PlayableChess3D').then(m => ({ default: m.PlayableChess3D })),
+)
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']
 const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1']
@@ -28,9 +36,7 @@ function formatClock(ms: number): string {
   const totalSec = Math.ceil(safe / 1000)
   const m = Math.floor(totalSec / 60)
   const s = totalSec % 60
-  if (safe < 10_000 && safe > 0) {
-    return `0:0${(safe / 1000).toFixed(1)}`
-  }
+  if (safe < 10_000 && safe > 0) return `0:0${(safe / 1000).toFixed(1)}`
   return `${m}:${String(s).padStart(2, '0')}`
 }
 
@@ -55,12 +61,14 @@ function computeCaptured(moves: ChessMoveRecord[]) {
 export type LocalAiConfig = {
   difficulty: AiDifficulty
   playerColor: 'w' | 'b'
-  initialSeconds: number // 0 = untimed
+  initialSeconds: number
   incrementSeconds: number
 }
 
 export function ChessBoard({
   session,
+  theme,
+  tier,
   onlineGame: initialOnlineGame,
   aiConfig,
   onCoinsChange,
@@ -69,6 +77,8 @@ export function ChessBoard({
   onStartNewAi,
 }: {
   session: SessionBundle
+  theme: 'dark' | 'light'
+  tier: RenderTier
   onlineGame?: ChessGameRecord | null
   aiConfig?: LocalAiConfig | null
   onCoinsChange: (coins: number) => void
@@ -79,6 +89,9 @@ export function ChessBoard({
   const isOnline = Boolean(initialOnlineGame)
   const [onlineGame, setOnlineGame] = useState<ChessGameRecord | null>(initialOnlineGame || null)
 
+  // 1-tap 3D Isometric <-> 2D Top-Down Tactical view switcher (defaults to 3D when WebGL is active)
+  const [boardView, setBoardView] = useState<'3d' | '2d'>(() => (tier === 'css' ? '2d' : '3d'))
+
   // Local AI state
   const [localFen, setLocalFen] = useState(() => new Chess().fen())
   const [localMoves, setLocalMoves] = useState<ChessMoveRecord[]>([])
@@ -88,11 +101,9 @@ export function ChessBoard({
   const [aiThinking, setAiThinking] = useState(false)
   const [aiRewardNote, setAiRewardNote] = useState<string | null>(null)
 
-  // Live online clocks interpolated smoothly between polls
   const [displayWhiteMs, setDisplayWhiteMs] = useState(initialOnlineGame?.live_white_time_ms ?? 180_000)
   const [displayBlackMs, setDisplayBlackMs] = useState(initialOnlineGame?.live_black_time_ms ?? 180_000)
 
-  // Interactive board state
   const [selectedSq, setSelectedSq] = useState<Square | null>(null)
   const [pendingPromo, setPendingPromo] = useState<{ from: Square; to: Square } | null>(null)
   const [flipped, setFlipped] = useState(() => {
@@ -125,19 +136,20 @@ export function ChessBoard({
   const isWaiting = isOnline && onlineGame?.status === 'waiting'
   const isMyTurn = !isGameOver && !isWaiting && playerColor === turn && !aiThinking
 
-  // Scroll to top when entering a chess match so board & clocks sit cleanly in view
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
   }, [])
 
-  // Auto-scroll move history
+  useEffect(() => {
+    if (tier === 'css' && boardView === '3d') setBoardView('2d')
+  }, [tier, boardView])
+
   useEffect(() => {
     if (moveListRef.current) {
       moveListRef.current.scrollTop = moveListRef.current.scrollHeight
     }
   }, [moves.length])
 
-  // Generate QR code when waiting in private/open chess lobby
   useEffect(() => {
     if (!isWaiting || !onlineGame?.invite_code) {
       setQrUrl(null)
@@ -147,7 +159,6 @@ export function ChessBoard({
     void QRCode.toDataURL(url, { width: 148, margin: 1 }).then(setQrUrl).catch(() => {})
   }, [isWaiting, onlineGame?.invite_code])
 
-  // Sync online game state via fast polling (1.2s)
   useEffect(() => {
     if (!isOnline || !onlineGame?.id || onlineGame.status === 'completed' || onlineGame.status === 'abandoned') return
     let active = true
@@ -173,9 +184,7 @@ export function ChessBoard({
         if (fresh.black_id === session.user.id && fresh.status === 'active' && prevLen === 0) {
           setFlipped(true)
         }
-        if (fresh.status === 'completed') {
-          onSessionRefresh()
-        }
+        if (fresh.status === 'completed') onSessionRefresh()
       } catch {}
     }, 1200)
     return () => {
@@ -184,14 +193,12 @@ export function ChessBoard({
     }
   }, [isOnline, onlineGame?.id, onlineGame?.status, session.user.id, onSessionRefresh])
 
-  // Smooth 100ms visual clock tick for online games
   useEffect(() => {
     if (!isOnline || !onlineGame || onlineGame.status !== 'active' || !onlineGame.last_move_at) return
     const syncAt = Date.now()
     const baseW = onlineGame.live_white_time_ms
     const baseB = onlineGame.live_black_time_ms
     const activeTurn = new Chess(onlineGame.fen).turn()
-
     const id = window.setInterval(() => {
       const elapsed = Date.now() - syncAt
       if (activeTurn === 'w') setDisplayWhiteMs(Math.max(0, baseW - elapsed))
@@ -200,7 +207,6 @@ export function ChessBoard({
     return () => window.clearInterval(id)
   }, [isOnline, onlineGame?.status, onlineGame?.fen, onlineGame?.live_white_time_ms, onlineGame?.live_black_time_ms, onlineGame?.last_move_at])
 
-  // Local AI clock tick
   useEffect(() => {
     if (isOnline || !aiConfig || aiConfig.initialSeconds === 0 || localOutcome) return
     const id = window.setInterval(() => {
@@ -225,12 +231,11 @@ export function ChessBoard({
     return () => window.clearInterval(id)
   }, [isOnline, aiConfig, turn, localOutcome])
 
-  // Trigger AI move when it's computer's turn
   useEffect(() => {
     if (isOnline || !aiConfig || localOutcome) return
     if (turn === aiConfig.playerColor) return
     setAiThinking(true)
-    const delay = aiConfig.difficulty === 'rookie' ? 320 : 440
+    const delay = aiConfig.difficulty === 'rookie' ? 320 : 420
     const t = window.setTimeout(() => {
       const move = chooseAiMove(localFen, aiConfig.difficulty)
       if (!move) {
@@ -268,7 +273,6 @@ export function ChessBoard({
     return () => window.clearTimeout(t)
   }, [isOnline, aiConfig, localFen, turn, localOutcome])
 
-  // Record coin reward when AI game finishes
   useEffect(() => {
     if (isOnline || !aiConfig || !localOutcome || aiRewardSentRef.current) return
     aiRewardSentRef.current = true
@@ -288,17 +292,11 @@ export function ChessBoard({
   }, [isOnline, aiConfig, localOutcome, onCoinsChange])
 
   function checkLocalGameOver(board: Chess, lastMover: 'w' | 'b') {
-    if (board.isCheckmate()) {
-      setLocalOutcome({ winner: lastMover, reason: 'checkmate' })
-    } else if (board.isStalemate()) {
-      setLocalOutcome({ winner: 'draw', reason: 'stalemate' })
-    } else if (board.isThreefoldRepetition()) {
-      setLocalOutcome({ winner: 'draw', reason: 'repetition' })
-    } else if (board.isInsufficientMaterial()) {
-      setLocalOutcome({ winner: 'draw', reason: 'insufficient material' })
-    } else if (board.isDraw()) {
-      setLocalOutcome({ winner: 'draw', reason: 'draw' })
-    }
+    if (board.isCheckmate()) setLocalOutcome({ winner: lastMover, reason: 'checkmate' })
+    else if (board.isStalemate()) setLocalOutcome({ winner: 'draw', reason: 'stalemate' })
+    else if (board.isThreefoldRepetition()) setLocalOutcome({ winner: 'draw', reason: 'repetition' })
+    else if (board.isInsufficientMaterial()) setLocalOutcome({ winner: 'draw', reason: 'insufficient material' })
+    else if (board.isDraw()) setLocalOutcome({ winner: 'draw', reason: 'draw' })
   }
 
   const legalTargets = useMemo(() => {
@@ -433,13 +431,15 @@ export function ChessBoard({
         ? `Drew against ${vsLabel} (${reason})`
         : winner === playerColor
           ? `Won by ${reason} against ${vsLabel} in ${Math.ceil(moves.length / 2)} moves!`
-          : `Fought a sharp ${Math.ceil(moves.length / 2)}-move game against ${vsLabel}`
-    const text = `♟️ ${outcomeText} on TRIVIA 9JA Chess Studio.\n\nPlay live or challenge me:`
-    const shareUrl = `https://x.com/intent/tweet?text=${encodeURIComponent(text)}&url=${encodeURIComponent(window.location.origin)}`
-    window.open(shareUrl, '_blank', 'noopener,noreferrer')
+          : `Played a sharp ${Math.ceil(moves.length / 2)}-move match against ${vsLabel}`
+    const text = `♟️ ${outcomeText} on TRIVIA 9JA 3D Chess Studio.\n\nPlay live:`
+    window.open(
+      `https://x.com/intent/tweet?text=${encodeURIComponent(text)}&url=${encodeURIComponent(window.location.origin)}`,
+      '_blank',
+      'noopener,noreferrer',
+    )
   }
 
-  // Board rendering helpers
   const lastMove = moves[moves.length - 1] || null
   const inCheckKingSq = useMemo(() => {
     if (!chess.inCheck()) return null
@@ -447,9 +447,7 @@ export function ChessBoard({
     for (let r = 0; r < 8; r++) {
       for (let c = 0; c < 8; c++) {
         const p = board[r][c]
-        if (p && p.type === 'k' && p.color === turn) {
-          return `${FILES[c]}${RANKS[r]}` as Square
-        }
+        if (p && p.type === 'k' && p.color === turn) return `${FILES[c]}${RANKS[r]}` as Square
       }
     }
     return null
@@ -458,66 +456,58 @@ export function ChessBoard({
   const captured = useMemo(() => computeCaptured(moves), [moves])
   const displayRanks = flipped ? [...RANKS].reverse() : RANKS
   const displayFiles = flipped ? [...FILES].reverse() : FILES
-
   const topColor: 'w' | 'b' = flipped ? 'w' : 'b'
   const bottomColor: 'w' | 'b' = flipped ? 'b' : 'w'
 
   const getPlayerBanner = (color: 'w' | 'b') => {
     if (isOnline && onlineGame) {
       const isWhite = color === 'w'
-      const name = isWhite
-        ? onlineGame.white_name || (onlineGame.white_id ? 'White' : 'Waiting for opponent…')
-        : onlineGame.black_name || (onlineGame.black_id ? 'Black' : 'Waiting for opponent…')
-      const avatar = isWhite ? onlineGame.white_avatar : onlineGame.black_avatar
-      const elo = isWhite ? onlineGame.white_elo ?? 1200 : onlineGame.black_elo ?? 1200
-      const ms = isWhite ? displayWhiteMs : displayBlackMs
-      const cap = isWhite ? captured.whiteCaptured : captured.blackCaptured
-      const adv = isWhite ? captured.advantage : -captured.advantage
-      return { name, avatar, sub: `${elo} ELO`, ms, showClock: true, cap, adv }
+      return {
+        name: isWhite
+          ? onlineGame.white_name || (onlineGame.white_id ? 'White' : 'Waiting…')
+          : onlineGame.black_name || (onlineGame.black_id ? 'Black' : 'Waiting…'),
+        avatar: isWhite ? onlineGame.white_avatar : onlineGame.black_avatar,
+        sub: `${isWhite ? onlineGame.white_elo ?? 1200 : onlineGame.black_elo ?? 1200} ELO`,
+        ms: isWhite ? displayWhiteMs : displayBlackMs,
+        showClock: true,
+        cap: isWhite ? captured.whiteCaptured : captured.blackCaptured,
+        adv: isWhite ? captured.advantage : -captured.advantage,
+      }
     }
     const isHuman = color === aiConfig?.playerColor
     const ai = AI_LEVELS[aiConfig?.difficulty ?? 'club']
-    const ms = color === 'w' ? localWhiteMs : localBlackMs
-    const cap = color === 'w' ? captured.whiteCaptured : captured.blackCaptured
-    const adv = color === 'w' ? captured.advantage : -captured.advantage
     return {
       name: isHuman ? session.profile.display_name : `${ai.label} Bot`,
       avatar: isHuman ? session.profile.avatar_url : 'emoji:knight',
       sub: isHuman ? `${session.progress.chess_elo} ELO` : `${ai.elo} AI`,
-      ms,
+      ms: color === 'w' ? localWhiteMs : localBlackMs,
       showClock: (aiConfig?.initialSeconds ?? 0) > 0,
-      cap,
-      adv,
+      cap: color === 'w' ? captured.whiteCaptured : captured.blackCaptured,
+      adv: color === 'w' ? captured.advantage : -captured.advantage,
     }
   }
 
   const topPlayer = getPlayerBanner(topColor)
   const bottomPlayer = getPlayerBanner(bottomColor)
 
-  // Move pairs for algebraic history
   const movePairs: Array<{ num: number; white?: string; black?: string }> = []
   for (let i = 0; i < moves.length; i += 2) {
-    movePairs.push({
-      num: i / 2 + 1,
-      white: moves[i]?.san,
-      black: moves[i + 1]?.san,
-    })
+    movePairs.push({ num: i / 2 + 1, white: moves[i]?.san, black: moves[i + 1]?.san })
   }
 
-  // Waiting room overlay for newly created online/private chess game
   if (isWaiting && onlineGame) {
     const shareLink = `${window.location.origin}/?chess=${onlineGame.invite_code}`
     return (
       <div className="panel result-card">
         <span className="eyebrow brass">
-          {onlineGame.mode === 'private' ? 'PRIVATE CHESS INVITE' : 'SEEKING LIVE OPPONENT'}
+          {onlineGame.mode === 'private' ? 'PRIVATE 3D CHESS INVITE' : 'SEEKING LIVE OPPONENT'}
         </span>
         <h2 className="h2-section" style={{ marginTop: 8 }}>
           Waiting for opponent…
         </h2>
         <p className="muted" style={{ marginTop: 8 }}>
-          Time control: <strong>{onlineGame.time_control}</strong>. Share this invite link or code so
-          anyone can join instantly—the board opens automatically the moment they enter.
+          Time control: <strong>{onlineGame.time_control}</strong>. Share the link or QR code below—the
+          3D board launches automatically when they join.
         </p>
 
         {onlineGame.invite_code && (
@@ -538,7 +528,7 @@ export function ChessBoard({
                 onClick={() => copyHelper('link', shareLink)}
               >
                 {copiedState === 'link' ? <Check size={14} /> : <Share2 size={14} />}
-                {copiedState === 'link' ? 'Copied' : 'Share Link'}
+                {copiedState === 'link' ? 'Copied' : 'Link'}
               </button>
             </div>
           </div>
@@ -570,27 +560,44 @@ export function ChessBoard({
 
   return (
     <div>
-      <div className="stage-bar" style={{ maxWidth: 1040, margin: '0 auto 16px' }}>
+      <div className="stage-bar" style={{ maxWidth: 1020, margin: '0 auto 14px', flexWrap: 'wrap' }}>
         <button type="button" className="btn btn-ghost btn-sm" onClick={onExit}>
-          <ArrowLeft size={16} /> Back to Chess Arena
+          <ArrowLeft size={16} /> Chess Arena
         </button>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <span className="pillar-tag brass">
             {isOnline ? `LIVE ${onlineGame?.time_control}` : `VS ${AI_LEVELS[aiConfig!.difficulty].label.toUpperCase()} AI`}
           </span>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => setFlipped(f => !f)}
-            title="Flip board"
-          >
+
+          {/* 1-tap 3D Isometric <-> 2D Top-Down Tactical Switch */}
+          <div className="view-mode-switch" role="group" aria-label="Board view mode">
+            <button
+              type="button"
+              className={`view-mode-btn ${boardView === '3d' ? 'active' : ''}`}
+              disabled={tier === 'css'}
+              onClick={() => setBoardView('3d')}
+              title={tier === 'css' ? 'Switch quality to 3D or Lite in top bar to enable 3D board' : '3D Isometric Board'}
+            >
+              <Box size={13} /> 3D
+            </button>
+            <button
+              type="button"
+              className={`view-mode-btn ${boardView === '2d' ? 'active' : ''}`}
+              onClick={() => setBoardView('2d')}
+              title="Fast 2D Top-Down Tactical Board"
+            >
+              <Grid2x2 size={13} /> 2D
+            </button>
+          </div>
+
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setFlipped(f => !f)}>
             <RefreshCw size={14} /> Flip
           </button>
         </div>
       </div>
 
       <div className="chess-play-layout">
-        {/* Left: Board + Clocks */}
         <div className="board-column">
           {/* Top Player Clock Bar */}
           <div className={`player-clock-bar ${!isGameOver && turn === topColor ? 'active-turn' : ''}`}>
@@ -626,42 +633,79 @@ export function ChessBoard({
             )}
           </div>
 
-          {/* Interactive 8x8 Board */}
-          <div className="chess-board-wrap">
-            <div className="chess-board-grid" role="grid" aria-label="Chessboard">
-              {displayRanks.map((rank, rIdx) =>
-                displayFiles.map((file, fIdx) => {
-                  const sq = `${file}${rank}` as Square
-                  const fileNum = FILES.indexOf(file)
-                  const rankNum = Number(rank)
-                  const isDarkSq = (fileNum + rankNum) % 2 === 1
-                  const piece = chess.get(sq)
-                  const isSelected = selectedSq === sq
-                  const isLast = lastMove && (lastMove.from === sq || lastMove.to === sq)
-                  const isCheckSq = inCheckKingSq === sq
-                  const isLegal = legalTargets.has(sq)
-                  const isCaptureTarget = legalTargets.get(sq) === true
+          {/* 3D Isometric Board OR 2D Top-Down Tactical Board */}
+          <div style={{ position: 'relative' }}>
+            {boardView === '3d' && tier !== 'css' ? (
+              <ErrorBoundary3D
+                fallback={
+                  <div className="chess-3d-viewport" style={{ display: 'grid', placeItems: 'center', padding: 20, textAlign: 'center' }}>
+                    <div>
+                      <p className="muted" style={{ marginBottom: 12 }}>3D view temporarily unavailable.</p>
+                      <button type="button" className="btn btn-primary btn-sm" onClick={() => setBoardView('2d')}>
+                        Switch to 2D Board
+                      </button>
+                    </div>
+                  </div>
+                }
+              >
+                <Suspense
+                  fallback={
+                    <div className="chess-3d-viewport" style={{ display: 'grid', placeItems: 'center' }}>
+                      <span className="muted" style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>
+                        Loading 3D board…
+                      </span>
+                    </div>
+                  }
+                >
+                  <PlayableChess3D
+                    fen={currentFen}
+                    theme={theme}
+                    tier={tier}
+                    flipped={flipped}
+                    selectedSq={selectedSq}
+                    legalTargets={legalTargets}
+                    lastMove={lastMove}
+                    inCheckSq={inCheckKingSq}
+                    onSquareClick={handleSquareClick}
+                  />
+                </Suspense>
+              </ErrorBoundary3D>
+            ) : (
+              <div className="chess-board-wrap">
+                <div className="chess-board-grid" role="grid" aria-label="2D Tactical Chessboard">
+                  {displayRanks.map((rank, rIdx) =>
+                    displayFiles.map((file, fIdx) => {
+                      const sq = `${file}${rank}` as Square
+                      const isDarkSq = (FILES.indexOf(file) + Number(rank)) % 2 === 1
+                      const piece = chess.get(sq)
+                      const isSelected = selectedSq === sq
+                      const isLast = lastMove && (lastMove.from === sq || lastMove.to === sq)
+                      const isCheckSq = inCheckKingSq === sq
+                      const isLegal = legalTargets.has(sq)
+                      const isCaptureTarget = legalTargets.get(sq) === true
 
-                  return (
-                    <button
-                      key={sq}
-                      type="button"
-                      className={`chess-square ${isDarkSq ? 'dark' : ''} ${isLast ? 'last-move' : ''} ${
-                        isSelected ? 'selected' : ''
-                      } ${isCheckSq ? 'in-check' : ''}`}
-                      onClick={() => handleSquareClick(sq)}
-                      aria-label={`Square ${sq}${piece ? ` ${piece.color === 'w' ? 'White' : 'Black'} ${piece.type}` : ''}`}
-                    >
-                      {fIdx === 0 && <span className="coord-rank">{rank}</span>}
-                      {rIdx === 7 && <span className="coord-file">{file}</span>}
-                      {piece && <ChessPieceSvg type={piece.type} color={piece.color} />}
-                      {isLegal && !isCaptureTarget && <span className="legal-dot" />}
-                      {isLegal && isCaptureTarget && <span className="legal-capture-ring" />}
-                    </button>
-                  )
-                }),
-              )}
-            </div>
+                      return (
+                        <button
+                          key={sq}
+                          type="button"
+                          className={`chess-square ${isDarkSq ? 'dark' : ''} ${isLast ? 'last-move' : ''} ${
+                            isSelected ? 'selected' : ''
+                          } ${isCheckSq ? 'in-check' : ''}`}
+                          onClick={() => handleSquareClick(sq)}
+                          aria-label={`Square ${sq}`}
+                        >
+                          {fIdx === 0 && <span className="coord-rank">{rank}</span>}
+                          {rIdx === 7 && <span className="coord-file">{file}</span>}
+                          {piece && <ChessPieceSvg type={piece.type} color={piece.color} />}
+                          {isLegal && !isCaptureTarget && <span className="legal-dot" />}
+                          {isLegal && isCaptureTarget && <span className="legal-capture-ring" />}
+                        </button>
+                      )
+                    }),
+                  )}
+                </div>
+              </div>
+            )}
 
             {pendingPromo && playerColor && (
               <div className="promo-overlay">
@@ -717,7 +761,7 @@ export function ChessBoard({
           </div>
         </div>
 
-        {/* Right: Game Status, Controls, Move Log */}
+        {/* Right Floating HUD Sidebar */}
         <aside className="chess-sidebar">
           {isGameOver ? (
             <div className="panel" style={{ borderColor: 'var(--brass)' }}>
@@ -733,7 +777,7 @@ export function ChessBoard({
               </h3>
               {isOnline && myEloDelta !== 0 && (
                 <p className="muted" style={{ margin: '6px 0 0', fontFamily: 'var(--font-mono)', fontSize: 13 }}>
-                  Rating change:{' '}
+                  Rating:{' '}
                   <strong style={{ color: myEloDelta > 0 ? 'var(--emerald-hi)' : 'var(--danger)' }}>
                     {myEloDelta > 0 ? `+${myEloDelta}` : myEloDelta} ELO
                   </strong>
@@ -770,40 +814,28 @@ export function ChessBoard({
                 {chess.inCheck()
                   ? `${turn === 'w' ? 'White' : 'Black'} is in check!`
                   : isMyTurn
-                    ? 'Select a piece to view legal squares.'
+                    ? 'Tap a piece to reveal legal squares.'
                     : isOnline
-                      ? 'Waiting for opponent move…'
-                      : 'Engine calculating response…'}
+                      ? 'Waiting for opponent…'
+                      : 'Engine calculating…'}
               </p>
 
-              {/* Incoming draw offer banner */}
-              {isOnline &&
-                onlineGame?.draw_offer_by &&
-                onlineGame.draw_offer_by !== session.user.id && (
-                  <div className="alert alert-info" style={{ marginTop: 12 }}>
-                    <strong>Opponent offered a draw.</strong>
-                    <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
-                        onClick={() => void handleOnlineAction('accept_draw')}
-                      >
-                        Accept Draw
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => void handleOnlineAction('decline_draw')}
-                      >
-                        Decline
-                      </button>
-                    </div>
+              {isOnline && onlineGame?.draw_offer_by && onlineGame.draw_offer_by !== session.user.id && (
+                <div className="alert alert-info" style={{ marginTop: 12 }}>
+                  <strong>Opponent offered a draw.</strong>
+                  <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                    <button type="button" className="btn btn-primary btn-sm" onClick={() => void handleOnlineAction('accept_draw')}>
+                      Accept
+                    </button>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => void handleOnlineAction('decline_draw')}>
+                      Decline
+                    </button>
                   </div>
-                )}
+                </div>
+              )}
             </div>
           )}
 
-          {/* Move History */}
           <div className="panel" style={{ padding: 18 }}>
             <div className="section-header" style={{ marginBottom: 10 }}>
               <span className="eyebrow">MOVE LOG ({moves.length})</span>
@@ -819,7 +851,7 @@ export function ChessBoard({
             </div>
             <div className="move-list-box" ref={moveListRef}>
               {movePairs.length === 0 ? (
-                <div className="muted" style={{ textAlign: 'center', paddingTop: 90 }}>
+                <div className="muted" style={{ textAlign: 'center', paddingTop: 82 }}>
                   No moves yet. White to play.
                 </div>
               ) : (
@@ -836,7 +868,6 @@ export function ChessBoard({
 
           {error && <div className="alert alert-error">{error}</div>}
 
-          {/* In-game actions */}
           {!isGameOver && (
             <div style={{ display: 'flex', gap: 8 }}>
               {isOnline ? (
@@ -849,7 +880,7 @@ export function ChessBoard({
                     onClick={() => void handleOnlineAction('offer_draw')}
                   >
                     <Handshake size={15} />
-                    {onlineGame?.draw_offer_by === session.user.id ? 'Draw Offered' : 'Offer Draw'}
+                    {onlineGame?.draw_offer_by === session.user.id ? 'Offered' : 'Draw'}
                   </button>
                   <button
                     type="button"

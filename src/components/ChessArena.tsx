@@ -27,20 +27,26 @@ const AI_TIME_CONTROLS = [
 
 export function ChessArena({
   session,
+  theme,
+  tier,
   initialInviteCode,
   initialTargetUserId,
   autoQuickMatch,
   onClearAutoActions,
   onCoinsChange,
   onSessionRefresh,
+  onInMatchChange,
 }: {
   session: SessionBundle
+  theme: 'dark' | 'light'
+  tier: import('../three/deviceTier').RenderTier
   initialInviteCode?: string | null
   initialTargetUserId?: string | null
   autoQuickMatch?: boolean
   onClearAutoActions: () => void
   onCoinsChange: (coins: number) => void
   onSessionRefresh: () => void
+  onInMatchChange?: (inMatch: boolean) => void
 }) {
   const [activeOnlineGame, setActiveOnlineGame] = useState<ChessGameRecord | null>(null)
   const [activeAiConfig, setActiveAiConfig] = useState<LocalAiConfig | null>(null)
@@ -73,6 +79,11 @@ export function ChessArena({
       }
     } catch {}
   }
+
+  useEffect(() => {
+    onInMatchChange?.(Boolean(activeOnlineGame || activeAiConfig))
+    return () => onInMatchChange?.(false)
+  }, [activeOnlineGame, activeAiConfig, onInMatchChange])
 
   useEffect(() => {
     if (activeOnlineGame || activeAiConfig) return
@@ -196,6 +207,8 @@ export function ChessArena({
       <ChessBoard
         key={activeOnlineGame.id}
         session={session}
+        theme={theme}
+        tier={tier}
         onlineGame={activeOnlineGame}
         onCoinsChange={onCoinsChange}
         onSessionRefresh={onSessionRefresh}
@@ -212,6 +225,8 @@ export function ChessArena({
       <ChessBoard
         key={`ai-${aiSessionKey}`}
         session={session}
+        theme={theme}
+        tier={tier}
         aiConfig={activeAiConfig}
         onCoinsChange={onCoinsChange}
         onSessionRefresh={onSessionRefresh}

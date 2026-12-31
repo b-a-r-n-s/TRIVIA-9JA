@@ -401,6 +401,18 @@ export function TriviaGame({
   const formattedTime = `${Math.floor(secondsLeft / 60)}:${String(secondsLeft % 60).padStart(2, '0')}`
   const progressPct = ((index + 1) / questions.length) * 100
 
+  const handleTilt = (e: React.PointerEvent<HTMLDivElement>) => {
+    const el = e.currentTarget
+    const rect = el.getBoundingClientRect()
+    const nx = (e.clientX - rect.left) / rect.width - 0.5
+    const ny = (e.clientY - rect.top) / rect.height - 0.5
+    el.style.transform = `rotateX(${(-ny * 4.5).toFixed(2)}deg) rotateY(${(nx * 5.5).toFixed(2)}deg)`
+  }
+
+  const resetTilt = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.currentTarget.style.transform = 'rotateX(0deg) rotateY(0deg)'
+  }
+
   return (
     <div className="trivia-stage">
       <div className="stage-bar">
@@ -419,7 +431,12 @@ export function TriviaGame({
         <div className="progress-fill" style={{ width: `${progressPct}%` }} />
       </div>
 
-      <div className="question-box">
+      <div
+        key={question.id}
+        className="question-monolith"
+        onPointerMove={handleTilt}
+        onPointerLeave={resetTilt}
+      >
         <div className="question-meta-row">
           <span>{question.category.toUpperCase()}</span>
           <span>
