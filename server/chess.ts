@@ -30,6 +30,80 @@ function computeEloDelta(ratingA: number, ratingB: number, scoreA: number, k = 3
   return Math.round(k * (scoreA - expectedA))
 }
 
+function rebuildServerChess(moves: any, fallbackFen?: string): Chess {
+  const chess = new Chess()
+  if (!Array.isArray(moves) || moves.length === 0) {
+    if (fallbackFen) {
+      try {
+        chess.load(fallbackFen)
+      } catch {}
+    }
+    return chess
+  }
+  for (const m of moves) {
+    let applied = null
+    if (m?.san) {
+      try {
+        applied = chess.move(m.san)
+      } catch {
+        applied = null
+      }
+    }
+    if (!applied && m?.from && m?.to) {
+      try {
+        applied = chess.move({
+          from: m.from,
+          to: m.to,
+          ...(m.promotion ? { promotion: m.promotion } : {}),
+        })
+      } catch {
+        applied = null
+      }
+    }
+    if (!applied) {
+      const recovered = new Chess()
+      if (fallbackFen) {
+        try {
+          recovered.load(fallbackFen)
+        } catch {}
+      }
+      return recovered
+    }
+  }
+  return chess
+}
+
+function hasSufficientMatingMaterial(chess: Chess, color: 'w' | 'b'): boolean {
+  const board = chess.board()
+  let knights = 0
+  let lightBishops = 0
+  let darkBishops = 0
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      const piece = board[r][c]
+      if (!piece || piece.color !== color) continue
+      if (piece.type === 'p' || piece.type === 'r' || piece.type === 'q') return true
+      if (piece.type === 'n') knights += 1
+      if (piece.type === 'b') {
+        if ((r + c) % 2 === 0) lightBishops += 1
+        else darkBishops += 1
+      }
+    }
+  }
+  if (lightBishops + darkBishops >= 1 && knights >= 1) return true
+  if (lightBishops >= 1 && darkBishops >= 1) return true
+  if (knights >= 2) return true
+  return false
+}
+
+function resolveTimeoutResult(chess: Chess, flagged: 'w' | 'b'): { winner: 'w' | 'b' | 'draw'; reason: string } {
+  const opponent: 'w' | 'b' = flagged === 'w' ? 'b' : 'w'
+  if (!hasSufficientMatingMaterial(chess, opponent)) {
+    return { winner: 'draw', reason: 'timeout vs insufficient material' }
+  }
+  return { winner: opponent, reason: 'timeout' }
+}
+
 function computeLiveClocks(game: any) {
   let whiteMs = Number(game.white_time_ms)
   let blackMs = Number(game.black_time_ms)
@@ -391,7 +465,7 @@ export async function cancelChessGame(session: SessionBundle, gameId: string) {
 }
 
 export async function getChessGame(session: SessionBundle, gameId: string) {
-  // Check for clock timeout automatically on poll
+  // Check for clock timeout automatically on poll (with FIDE Art. 6.9 insufficient material check)
   await withTransaction(async client => {
     const res = await client.query(`SELECT * FROM chess_games WHERE id = $1 FOR UPDATE`, [gameId])
     const g = res.rows[0]
@@ -399,8 +473,9 @@ export async function getChessGame(session: SessionBundle, gameId: string) {
     if (g.status === 'active') {
       const { whiteMs, blackMs, flagged } = computeLiveClocks(g)
       if (flagged) {
-        const winner = flagged === 'w' ? 'b' : 'w'
-        await finalizeChessOutcome(client, g, winner, 'timeout', whiteMs, blackMs)
+        const chess = rebuildServerChess(g.moves, g.fen)
+        const outcome = resolveTimeoutResult(chess, flagged)
+        await finalizeChessOutcome(client, g, outcome.winner, outcome.reason, whiteMs, blackMs)
       }
     }
   })
@@ -424,7 +499,8 @@ export async function submitChessMove(
     if (!g) throw Object.assign(new Error('Game not found.'), { status: 404 })
     if (g.status !== 'active') throw Object.assign(new Error('Game is not active.'), { status: 400 })
 
-    const chess = new Chess(g.fen)
+    // Replay full move history so threefold repetition, 50-move rule, and full PGN are 100% accurate
+    const chess = rebuildServerChess(g.moves, g.fen)
     const turn = chess.turn()
     const isWhite = g.white_id === session.user.id
     const isBlack = g.black_id === session.user.id
@@ -435,23 +511,35 @@ export async function submitChessMove(
 
     let { whiteMs, blackMs, flagged } = computeLiveClocks(g)
     if (flagged) {
-      await finalizeChessOutcome(client, g, flagged === 'w' ? 'b' : 'w', 'timeout', whiteMs, blackMs)
+      const outcome = resolveTimeoutResult(chess, flagged)
+      await finalizeChessOutcome(client, g, outcome.winner, outcome.reason, whiteMs, blackMs)
       return
     }
 
+    // Strictly validate promotion piece only on genuine pawn promotion moves
+    const legalFrom = chess.moves({ square: body.from as any, verbose: true })
+    const matchingMoves = legalFrom.filter(m => m.to === body.to)
+    if (matchingMoves.length === 0) {
+      throw Object.assign(new Error('Illegal chess move.'), { status: 400 })
+    }
+    const requiresPromo = matchingMoves.some(m => Boolean(m.promotion))
+    const validPromo = ['q', 'r', 'b', 'n'].includes(String(body.promotion || ''))
+      ? String(body.promotion)
+      : 'q'
+
     let moveResult
     try {
-      moveResult = chess.move({
-        from: body.from,
-        to: body.to,
-        promotion: body.promotion || 'q',
-      })
+      moveResult = chess.move(
+        requiresPromo
+          ? { from: body.from, to: body.to, promotion: validPromo }
+          : { from: body.from, to: body.to },
+      )
     } catch {
       throw Object.assign(new Error('Illegal chess move.'), { status: 400 })
     }
     if (!moveResult) throw Object.assign(new Error('Illegal chess move.'), { status: 400 })
 
-    // Add Fisher increment after legal move
+    // Add Fischer increment after legal move
     const incMs = Number(g.increment_seconds ?? 0) * 1000
     if (turn === 'w') whiteMs += incMs
     else blackMs += incMs
@@ -466,6 +554,7 @@ export async function submitChessMove(
         color: moveResult.color,
         piece: moveResult.piece,
         captured: moveResult.captured || null,
+        promotion: moveResult.promotion || null,
       },
     ]
 
@@ -483,15 +572,17 @@ export async function submitChessMove(
       [chess.fen(), chess.pgn(), JSON.stringify(nextMoves), whiteMs, blackMs, gameId],
     )
 
-    // Check game-over conditions
+    // Enforce every FIDE terminal game-over condition
     if (chess.isCheckmate()) {
       await finalizeChessOutcome(client, { ...g, status: 'active' }, turn, 'checkmate', whiteMs, blackMs)
     } else if (chess.isStalemate()) {
       await finalizeChessOutcome(client, { ...g, status: 'active' }, 'draw', 'stalemate', whiteMs, blackMs)
-    } else if (chess.isThreefoldRepetition()) {
-      await finalizeChessOutcome(client, { ...g, status: 'active' }, 'draw', 'repetition', whiteMs, blackMs)
     } else if (chess.isInsufficientMaterial()) {
-      await finalizeChessOutcome(client, { ...g, status: 'active' }, 'draw', 'insufficient_material', whiteMs, blackMs)
+      await finalizeChessOutcome(client, { ...g, status: 'active' }, 'draw', 'insufficient material', whiteMs, blackMs)
+    } else if (chess.isThreefoldRepetition()) {
+      await finalizeChessOutcome(client, { ...g, status: 'active' }, 'draw', 'threefold repetition', whiteMs, blackMs)
+    } else if (typeof chess.isDrawByFiftyMoves === 'function' && chess.isDrawByFiftyMoves()) {
+      await finalizeChessOutcome(client, { ...g, status: 'active' }, 'draw', 'fifty-move rule', whiteMs, blackMs)
     } else if (chess.isDraw()) {
       await finalizeChessOutcome(client, { ...g, status: 'active' }, 'draw', 'draw', whiteMs, blackMs)
     }

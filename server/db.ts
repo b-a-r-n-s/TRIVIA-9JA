@@ -48,6 +48,17 @@ export async function ensureSchema(): Promise<void> {
     const qCount = await pool.query<{ cnt: number }>(`SELECT count(*)::int AS cnt FROM questions`)
     if ((qCount.rows[0]?.cnt ?? 0) === 0) {
       await pool.query(SEED_SQL)
+    } else {
+      // Auto-upgrade legacy v1 textbook bank to v2 high-voltage bank without breaking foreign keys
+      const v2Check = await pool.query<{ cnt: number }>(
+        `SELECT count(*)::int AS cnt FROM questions
+         WHERE prompt = 'Which Afrobeats track became the first African song to cross 1 billion streams on Spotify?'
+           AND active = true`,
+      )
+      if ((v2Check.rows[0]?.cnt ?? 0) === 0) {
+        await pool.query(`UPDATE questions SET active = false WHERE language = 'en'`)
+        await pool.query(SEED_SQL)
+      }
     }
   })().catch(err => {
     schemaReadyPromise = null

@@ -225,12 +225,17 @@ export const api = {
     attempt_id?: string
     answer: string
     idempotency_key: string
+    streak?: number
+    response_ms?: number
   }) =>
     apiFetch<{
       correct: boolean
       correct_answer: string
       explanation: string | null
       duplicate: boolean
+      speed_tier?: 'lightning' | 'fast' | 'normal'
+      speed_bonus?: number
+      streak_bonus?: number
       coins_awarded: number
       coins_remaining: number
     }>('/api/trivia/answer', { method: 'POST', body: JSON.stringify(body) }),

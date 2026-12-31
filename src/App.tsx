@@ -481,6 +481,7 @@ export default function App() {
             onCoinsChange={updateCoins}
             onSessionRefresh={() => void refreshSession()}
             onPromptSaveAccount={() => openAuth('register')}
+            onPlayNextLevel={nextLvl => openTriviaView({ kind: 'play', mode: 'solo', level: nextLvl })}
             onExit={exitTriviaView}
           />
         )}

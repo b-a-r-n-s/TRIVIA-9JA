@@ -18,6 +18,14 @@ import {
 } from 'lucide-react'
 import { api, type ChessGameRecord, type ChessMoveRecord, type SessionBundle } from '../lib/api'
 import { AI_LEVELS, chooseAiMove, type AiDifficulty } from '../lib/chessAi'
+import {
+  computeMaterialBalance,
+  detectGameOutcome,
+  isPromotionMove,
+  rebuildChess,
+  resolveCastlingRookClick,
+  resolveTimeoutOutcome,
+} from '../lib/chessRules'
 import { sfx } from '../lib/sound'
 import type { RenderTier } from '../three/deviceTier'
 import type { CameraPreset } from '../three/PlayableChess3D'
@@ -31,7 +39,6 @@ const PlayableChess3D = lazy(() =>
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']
 const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1']
 
-const PIECE_SCORE: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9 }
 const PIECE_GLYPH: Record<string, string> = { p: '♟', n: '♞', b: '♝', r: '♜', q: '♛' }
 
 function formatClock(ms: number): string {
@@ -43,22 +50,18 @@ function formatClock(ms: number): string {
   return `${m}:${String(s).padStart(2, '0')}`
 }
 
-function computeCaptured(moves: ChessMoveRecord[]) {
+function computeCaptured(moves: ChessMoveRecord[], chess: Chess) {
   const whiteCaptured: string[] = []
   const blackCaptured: string[] = []
-  let wScore = 0
-  let bScore = 0
   for (const m of moves) {
     if (!m.captured) continue
     if (m.color === 'w') {
       whiteCaptured.push(m.captured)
-      wScore += PIECE_SCORE[m.captured] || 0
     } else {
       blackCaptured.push(m.captured)
-      bScore += PIECE_SCORE[m.captured] || 0
     }
   }
-  return { whiteCaptured, blackCaptured, advantage: wScore - bScore }
+  return { whiteCaptured, blackCaptured, advantage: computeMaterialBalance(chess) }
 }
 
 export type LocalAiConfig = {
@@ -125,7 +128,8 @@ export function ChessBoard({
 
   const currentFen = isOnline ? onlineGame?.fen || new Chess().fen() : localFen
   const moves = isOnline ? onlineGame?.moves || [] : localMoves
-  const chess = useMemo(() => new Chess(currentFen), [currentFen])
+  // Rebuild full move history so threefold repetition, 50-move rule, and full PGN are 100% FIDE-accurate
+  const chess = useMemo(() => rebuildChess(moves, currentFen), [moves, currentFen])
   const turn = chess.turn()
 
   const playerColor: 'w' | 'b' | null = isOnline
@@ -176,7 +180,7 @@ export function ChessBoard({
         if (nextLen > prevLen) {
           lastMoveCountRef.current = nextLen
           const latest = fresh.moves[nextLen - 1]
-          const nextBoard = new Chess(fresh.fen)
+          const nextBoard = rebuildChess(fresh.moves, fresh.fen)
           if (nextBoard.isCheckmate()) sfx.victory()
           else if (nextBoard.inCheck()) sfx.chessCheck()
           else if (latest?.captured) sfx.chessCapture()
@@ -217,7 +221,7 @@ export function ChessBoard({
       if (turn === 'w') {
         setLocalWhiteMs(prev => {
           if (prev <= 100) {
-            setLocalOutcome({ winner: 'b', reason: 'timeout' })
+            setLocalOutcome(resolveTimeoutOutcome(chess, 'w'))
             return 0
           }
           return prev - 100
@@ -225,7 +229,7 @@ export function ChessBoard({
       } else {
         setLocalBlackMs(prev => {
           if (prev <= 100) {
-            setLocalOutcome({ winner: 'w', reason: 'timeout' })
+            setLocalOutcome(resolveTimeoutOutcome(chess, 'b'))
             return 0
           }
           return prev - 100
@@ -233,21 +237,29 @@ export function ChessBoard({
       }
     }, 100)
     return () => window.clearInterval(id)
-  }, [isOnline, aiConfig, turn, localOutcome])
+  }, [isOnline, aiConfig, turn, localOutcome, chess])
 
   useEffect(() => {
     if (isOnline || !aiConfig || localOutcome) return
     if (turn === aiConfig.playerColor) return
     setAiThinking(true)
-    const delay = aiConfig.difficulty === 'rookie' ? 320 : 440
+    const delay = aiConfig.difficulty === 'rookie' ? 300 : 420
     const t = window.setTimeout(() => {
-      const move = chooseAiMove(localFen, aiConfig.difficulty)
+      const move = chooseAiMove(localMoves, aiConfig.difficulty, localFen)
       if (!move) {
+        const board = rebuildChess(localMoves, localFen)
+        const outcome = detectGameOutcome(board, aiConfig.playerColor)
+        if (outcome) setLocalOutcome(outcome)
         setAiThinking(false)
         return
       }
-      const next = new Chess(localFen)
-      const applied = next.move(move)
+      const next = rebuildChess(localMoves, localFen)
+      let applied = null
+      try {
+        applied = next.move(move)
+      } catch {
+        applied = null
+      }
       if (applied) {
         if (next.isCheckmate()) sfx.victory()
         else if (next.inCheck()) sfx.chessCheck()
@@ -270,12 +282,13 @@ export function ChessBoard({
           if (applied.color === 'w') setLocalWhiteMs(ms => ms + aiConfig.incrementSeconds * 1000)
           else setLocalBlackMs(ms => ms + aiConfig.incrementSeconds * 1000)
         }
-        checkLocalGameOver(next, applied.color)
+        const outcome = detectGameOutcome(next, applied.color)
+        if (outcome) setLocalOutcome(outcome)
       }
       setAiThinking(false)
     }, delay)
     return () => window.clearTimeout(t)
-  }, [isOnline, aiConfig, localFen, turn, localOutcome])
+  }, [isOnline, aiConfig, localFen, localMoves, turn, localOutcome])
 
   useEffect(() => {
     if (isOnline || !aiConfig || !localOutcome || aiRewardSentRef.current) return
@@ -295,14 +308,6 @@ export function ChessBoard({
       .catch(() => {})
   }, [isOnline, aiConfig, localOutcome, onCoinsChange])
 
-  function checkLocalGameOver(board: Chess, lastMover: 'w' | 'b') {
-    if (board.isCheckmate()) setLocalOutcome({ winner: lastMover, reason: 'checkmate' })
-    else if (board.isStalemate()) setLocalOutcome({ winner: 'draw', reason: 'stalemate' })
-    else if (board.isThreefoldRepetition()) setLocalOutcome({ winner: 'draw', reason: 'repetition' })
-    else if (board.isInsufficientMaterial()) setLocalOutcome({ winner: 'draw', reason: 'insufficient material' })
-    else if (board.isDraw()) setLocalOutcome({ winner: 'draw', reason: 'draw' })
-  }
-
   const legalTargets = useMemo(() => {
     if (!selectedSq || !isMyTurn) return new Map<Square, boolean>()
     const map = new Map<Square, boolean>()
@@ -312,14 +317,19 @@ export function ChessBoard({
     return map
   }, [chess, selectedSq, isMyTurn])
 
-  const executeMove = async (from: Square, to: Square, promotion = 'q') => {
+  const executeMove = async (from: Square, to: Square, promotion?: 'q' | 'r' | 'b' | 'n') => {
     setSelectedSq(null)
     setPendingPromo(null)
     setError(null)
 
     if (!isOnline) {
-      const next = new Chess(localFen)
-      const applied = next.move({ from, to, promotion })
+      const next = rebuildChess(localMoves, localFen)
+      let applied = null
+      try {
+        applied = next.move(promotion ? { from, to, promotion } : { from, to })
+      } catch {
+        applied = null
+      }
       if (!applied) return
       if (next.isCheckmate()) sfx.victory()
       else if (next.inCheck()) sfx.chessCheck()
@@ -342,17 +352,18 @@ export function ChessBoard({
         if (applied.color === 'w') setLocalWhiteMs(ms => ms + aiConfig.incrementSeconds * 1000)
         else setLocalBlackMs(ms => ms + aiConfig.incrementSeconds * 1000)
       }
-      checkLocalGameOver(next, applied.color)
+      const outcome = detectGameOutcome(next, applied.color)
+      if (outcome) setLocalOutcome(outcome)
       return
     }
 
     if (!onlineGame || busyMove) return
     setBusyMove(true)
     try {
-      const res = await api.chessMove(onlineGame.id, { from, to, promotion })
+      const res = await api.chessMove(onlineGame.id, promotion ? { from, to, promotion } : { from, to })
       lastMoveCountRef.current = res.game.moves?.length ?? 0
       const latest = res.game.moves?.[res.game.moves.length - 1]
-      const nextBoard = new Chess(res.game.fen)
+      const nextBoard = rebuildChess(res.game.moves || [], res.game.fen)
       if (nextBoard.isCheckmate()) sfx.victory()
       else if (nextBoard.inCheck()) sfx.chessCheck()
       else if (latest?.captured) sfx.chessCapture()
@@ -373,12 +384,17 @@ export function ChessBoard({
     if (!isMyTurn || busyMove) return
     const piece = chess.get(sq)
 
+    // Allow intuitive castling by clicking your own Rook while your King is selected
+    if (selectedSq) {
+      const castleTarget = resolveCastlingRookClick(chess, selectedSq, sq)
+      if (castleTarget) {
+        void executeMove(selectedSq, castleTarget)
+        return
+      }
+    }
+
     if (selectedSq && legalTargets.has(sq)) {
-      const movingPiece = chess.get(selectedSq)
-      const isPromo =
-        movingPiece?.type === 'p' &&
-        ((movingPiece.color === 'w' && sq[1] === '8') || (movingPiece.color === 'b' && sq[1] === '1'))
-      if (isPromo) {
+      if (isPromotionMove(chess, selectedSq, sq)) {
         setPendingPromo({ from: selectedSq, to: sq })
         return
       }
@@ -457,7 +473,7 @@ export function ChessBoard({
     return null
   }, [chess, turn])
 
-  const captured = useMemo(() => computeCaptured(moves), [moves])
+  const captured = useMemo(() => computeCaptured(moves, chess), [moves, chess])
   const displayRanks = flipped ? [...RANKS].reverse() : RANKS
   const displayFiles = flipped ? [...FILES].reverse() : FILES
   const topColor: 'w' | 'b' = flipped ? 'w' : 'b'
@@ -931,7 +947,11 @@ export function ChessBoard({
       )}
 
       {pendingPromo && playerColor && (
-        <div className="promo-overlay" style={{ position: 'fixed' }}>
+        <div
+          className="promo-overlay"
+          style={{ position: 'fixed' }}
+          onMouseDown={e => e.target === e.currentTarget && setPendingPromo(null)}
+        >
           <div className="promo-picker">
             <strong>Promote pawn</strong>
             <div className="promo-buttons">
@@ -940,12 +960,21 @@ export function ChessBoard({
                   key={p}
                   type="button"
                   className="promo-btn"
+                  aria-label={`Promote to ${p === 'q' ? 'Queen' : p === 'r' ? 'Rook' : p === 'b' ? 'Bishop' : 'Knight'}`}
                   onClick={() => void executeMove(pendingPromo.from, pendingPromo.to, p)}
                 >
                   <ChessPieceSvg type={p} color={playerColor} />
                 </button>
               ))}
             </div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              style={{ marginTop: 10 }}
+              onClick={() => setPendingPromo(null)}
+            >
+              Cancel
+            </button>
           </div>
         </div>
       )}
