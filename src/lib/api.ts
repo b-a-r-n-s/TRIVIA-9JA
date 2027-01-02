@@ -387,10 +387,10 @@ export const api = {
       leaderboard: ChessLeaderboardEntry[]
     }>('/api/chess/lobby'),
 
-  chessQuickMatch: (time_control: string) =>
+  chessQuickMatch: (time_control: string, any_speed = false) =>
     apiFetch<{ game: ChessGameRecord }>('/api/chess/quick-match', {
       method: 'POST',
-      body: JSON.stringify({ time_control }),
+      body: JSON.stringify({ time_control, any_speed }),
     }),
 
   chessChallenge: (body: {

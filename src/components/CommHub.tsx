@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  AudioLines,
   Check,
   Copy,
-  Headphones,
-  MessageSquare,
+  Headset,
   Mic,
   MicOff,
+  PhoneCall,
   PhoneOff,
   Radio,
   Send,
+  Share2,
+  ShieldAlert,
   Users,
+  Volume2,
   X,
 } from 'lucide-react'
 import { api, type ChatMessage, type SessionBundle, type VoicePeer } from '../lib/api'
@@ -22,7 +26,13 @@ import {
 } from '../lib/webrtcVoice'
 import { renderAvatar } from './ChessPieces'
 
-const QUICK_CHIPS = ['GG!', 'Nice move!', 'Rematch?', '🔥', '😂']
+const QUICK_CHIPS = ['GG!', 'Nice one!', 'Who’s live?', '🔥', '😂']
+
+const LOUNGE_CHANNELS = [
+  { id: 'global:general', label: '# General' },
+  { id: 'global:chess', label: '# Chess' },
+  { id: 'global:trivia', label: '# Trivia' },
+] as const
 
 function randomRoomCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
@@ -45,27 +55,32 @@ export type ActiveCommRoom = {
   label: string
 }
 
+/**
+ * Global Lounge & Private Voice/Text Room Drawer.
+ * Intentionally separated from live Chess Opponent Chat so match banter never mixes with Lounge.
+ */
 export function CommHub({
   session,
-  contextRoom,
+  initialPrivateCode,
   open,
+  onClearInitialPrivateCode,
   onClose,
   onUnreadChange,
   onVoiceStateChange,
 }: {
   session: SessionBundle
-  contextRoom: ActiveCommRoom | null
+  initialPrivateCode?: string | null
   open: boolean
+  onClearInitialPrivateCode?: () => void
   onClose: () => void
   onUnreadChange?: (count: number) => void
   onVoiceStateChange?: (active: boolean, peerCount: number) => void
 }) {
-  const [tab, setTab] = useState<'context' | 'global' | 'private'>(() =>
-    contextRoom ? 'context' : 'global',
-  )
+  const [tab, setTab] = useState<'global' | 'private'>('global')
+  const [loungeChannel, setLoungeChannel] = useState<string>('global:general')
   const [privateCode, setPrivateCode] = useState<string>('')
   const [privateInput, setPrivateInput] = useState<string>('')
-  const [copiedRoom, setCopiedRoom] = useState(false)
+  const [copiedState, setCopiedState] = useState<'code' | 'link' | null>(null)
 
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [voicePeers, setVoicePeers] = useState<VoicePeer[]>([])
@@ -78,7 +93,13 @@ export function CommHub({
   const [voiceNote, setVoiceNote] = useState<string | null>(null)
   const [voiceRoomId, setVoiceRoomId] = useState<string | null>(null)
   const [muted, setMuted] = useState(false)
+  const [closeRangeMode, setCloseRangeMode] = useState<boolean>(
+    () => localStorage.getItem('trivia9ja.echoGuard') === '1',
+  )
+  const [echoWarning, setEchoWarning] = useState(false)
   const [micLevel, setMicLevel] = useState(0)
+  const [audioBlocked, setAudioBlocked] = useState(false)
+  const [speakingPeers, setSpeakingPeers] = useState<string[]>([])
 
   const voiceSessionRef = useRef<WebRtcVoiceSession | null>(null)
   const lastMsgIsoRef = useRef<string | null>(null)
@@ -87,28 +108,22 @@ export function CommHub({
   const openRef = useRef(open)
   openRef.current = open
 
-  // Switch automatically to Match room whenever a live Chess/Trivia context room activates
+  // Auto-open Private Room when arriving via ?room=CODE invite link
   useEffect(() => {
-    if (contextRoom) {
-      setTab('context')
-    } else if (tab === 'context') {
-      setTab('global')
+    if (initialPrivateCode) {
+      setTab('private')
+      setPrivateCode(initialPrivateCode.toUpperCase())
+      onClearInitialPrivateCode?.()
     }
-  }, [contextRoom?.id])
+  }, [initialPrivateCode, onClearInitialPrivateCode])
 
   const activeRoomId =
-    tab === 'context' && contextRoom
-      ? contextRoom.id
-      : tab === 'private' && privateCode
-        ? `voice:${privateCode}`
-        : 'global'
+    tab === 'private' && privateCode ? `private:${privateCode}` : loungeChannel
 
+  const activeChannelObj = LOUNGE_CHANNELS.find(c => c.id === loungeChannel) ?? LOUNGE_CHANNELS[0]
   const activeRoomLabel =
-    tab === 'context' && contextRoom
-      ? contextRoom.label
-      : tab === 'private' && privateCode
-        ? `Room ${privateCode}`
-        : 'Global Lounge'
+    tab === 'private' && privateCode ? `Room ${privateCode}` : activeChannelObj.label
+  const voiceCap = tab === 'private' ? 8 : 6
 
   // Reset unread count when drawer opens
   useEffect(() => {
@@ -121,12 +136,10 @@ export function CommHub({
     }
   }, [open, onUnreadChange])
 
-  // Notify parent of voice status changes
   useEffect(() => {
     onVoiceStateChange?.(voiceStatus === 'connected' || voiceStatus === 'connecting', voicePeers.length)
   }, [voiceStatus, voicePeers.length, onVoiceStateChange])
 
-  // Fetch + poll messages for the active room
   const fetchRoom = useCallback(
     async (fullReload = false) => {
       if (tab === 'private' && !privateCode) return
@@ -165,12 +178,11 @@ export function CommHub({
     lastMsgIsoRef.current = null
     setChatError(null)
     void fetchRoom(true)
-    const intervalMs = open || contextRoom ? 1800 : 5000
+    const intervalMs = open ? 1800 : 6000
     const id = window.setInterval(() => void fetchRoom(false), intervalMs)
     return () => window.clearInterval(id)
-  }, [activeRoomId, open, contextRoom, fetchRoom])
+  }, [activeRoomId, open, fetchRoom])
 
-  // Instant P2P chat ping refresh when connected on WebRTC
   useEffect(() => {
     return subscribeP2pEvents(ev => {
       if (ev.type === 'chat_ping' && ev.roomId === activeRoomId) {
@@ -179,14 +191,12 @@ export function CommHub({
     })
   }, [activeRoomId, fetchRoom])
 
-  // Auto-scroll to newest message
   useEffect(() => {
     if (open && listRef.current) {
       listRef.current.scrollTop = listRef.current.scrollHeight
     }
   }, [messages.length, open])
 
-  // Cleanup WebRTC voice on unmount
   useEffect(() => {
     return () => {
       if (voiceSessionRef.current) {
@@ -231,18 +241,20 @@ export function CommHub({
     }
   }
 
-  const handleJoinVoice = async () => {
+  const handleJoinVoice = async (targetRoomId = activeRoomId) => {
     if (voiceSessionRef.current) {
       await voiceSessionRef.current.leave()
       setActiveVoiceSession(null)
       voiceSessionRef.current = null
     }
     setMuted(false)
-    setVoiceRoomId(activeRoomId)
+    setEchoWarning(false)
+    setVoiceRoomId(targetRoomId)
 
     const vs = new WebRtcVoiceSession({
-      roomId: activeRoomId,
+      roomId: targetRoomId,
       selfId: session.user.id,
+      closeRangeMode,
       onStatus: (st, note) => {
         setVoiceStatus(st)
         setVoiceNote(note ?? null)
@@ -251,6 +263,9 @@ export function CommHub({
       onPeers: peers => setVoicePeers(peers),
       onMicLevel: lvl => setMicLevel(lvl),
       onP2pEvent: ev => emitP2pEvent(ev),
+      onAudioBlocked: blocked => setAudioBlocked(blocked),
+      onSpeakingPeers: ids => setSpeakingPeers(ids),
+      onEchoWarning: active => setEchoWarning(active),
     })
     voiceSessionRef.current = vs
     setActiveVoiceSession(vs)
@@ -267,7 +282,10 @@ export function CommHub({
     setVoiceNote(null)
     setVoiceRoomId(null)
     setMuted(false)
+    setEchoWarning(false)
     setMicLevel(0)
+    setAudioBlocked(false)
+    setSpeakingPeers([])
   }
 
   const toggleMute = () => {
@@ -276,21 +294,49 @@ export function CommHub({
     voiceSessionRef.current?.setMuted(next)
   }
 
-  const inVoiceHere = (voiceStatus === 'connected' || voiceStatus === 'connecting') && voiceRoomId === activeRoomId
-  const inAnyVoice = voiceStatus === 'connected' || voiceStatus === 'connecting'
+  const toggleEchoGuard = () => {
+    const next = !closeRangeMode
+    setCloseRangeMode(next)
+    localStorage.setItem('trivia9ja.echoGuard', next ? '1' : '0')
+    voiceSessionRef.current?.setCloseRangeMode(next)
+    if (next) setEchoWarning(false)
+  }
 
-  const copyRoomCode = async () => {
+  const inAnyVoice = voiceStatus === 'connected' || voiceStatus === 'connecting'
+  const inVoiceHere = inAnyVoice && voiceRoomId === activeRoomId
+  const inVoiceElsewhere = inAnyVoice && voiceRoomId !== null && voiceRoomId !== activeRoomId
+
+  const copyPrivateCode = async () => {
     if (!privateCode) return
     try {
       await navigator.clipboard.writeText(privateCode)
-      setCopiedRoom(true)
-      window.setTimeout(() => setCopiedRoom(false), 1800)
+      setCopiedState('code')
+      window.setTimeout(() => setCopiedState(null), 1800)
     } catch {}
+  }
+
+  const sharePrivateLink = async () => {
+    if (!privateCode) return
+    const url = `${window.location.origin}/?room=${privateCode}`
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: `Join TRIVIA 9JA Room ${privateCode}`, url })
+        return
+      }
+      await navigator.clipboard.writeText(url)
+      setCopiedState('link')
+      window.setTimeout(() => setCopiedState(null), 1800)
+    } catch {
+      try {
+        await navigator.clipboard.writeText(url)
+        setCopiedState('link')
+        window.setTimeout(() => setCopiedState(null), 1800)
+      } catch {}
+    }
   }
 
   return (
     <>
-      {/* Persistent Floating Mini Voice Bar when in a full-duplex call while drawer is closed */}
       {inAnyVoice && !open && (
         <div className="voice-mini-bar" role="region" aria-label="Active voice call controls">
           <span
@@ -321,28 +367,23 @@ export function CommHub({
 
       {open && (
         <div className="comm-backdrop" onMouseDown={e => e.target === e.currentTarget && onClose()}>
-          <aside className="comm-drawer" role="dialog" aria-modal="true" aria-label="Text and Voice Chat">
+          <aside className="comm-drawer" role="dialog" aria-modal="true" aria-label="Lounge and Private Rooms">
             <div className="comm-header">
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <MessageSquare size={17} color="var(--emerald-hi)" />
+                {inVoiceHere ? (
+                  <AudioLines size={17} color="var(--emerald-hi)" />
+                ) : (
+                  <Headset size={17} color="var(--emerald-hi)" />
+                )}
                 <strong>{activeRoomLabel}</strong>
               </div>
-              <button type="button" className="icon-btn" onClick={onClose} aria-label="Close chat">
+              <button type="button" className="icon-btn" onClick={onClose} aria-label="Close lounge">
                 <X size={15} />
               </button>
             </div>
 
-            {/* Room Switcher Tabs */}
+            {/* Strictly Lounge & Private Room (opponent match chat lives in MatchCommPanel!) */}
             <div className="comm-tabs">
-              {contextRoom && (
-                <button
-                  type="button"
-                  className={`comm-tab ${tab === 'context' ? 'active' : ''}`}
-                  onClick={() => setTab('context')}
-                >
-                  Match
-                </button>
-              )}
               <button
                 type="button"
                 className={`comm-tab ${tab === 'global' ? 'active' : ''}`}
@@ -359,25 +400,51 @@ export function CommHub({
               </button>
             </div>
 
-            {/* Private Room Create/Join Bar */}
+            {/* Scalable Lounge Channel Selector */}
+            {tab === 'global' && (
+              <div className="lounge-channel-strip" role="tablist" aria-label="Lounge channels">
+                {LOUNGE_CHANNELS.map(ch => (
+                  <button
+                    key={ch.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={loungeChannel === ch.id}
+                    className={`lounge-channel-pill ${loungeChannel === ch.id ? 'active' : ''}`}
+                    onClick={() => setLoungeChannel(ch.id)}
+                  >
+                    {ch.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Private Room Create / Share / Join Bar */}
             {tab === 'private' && (
               <div className="comm-private-bar">
                 {privateCode ? (
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                    <span style={{ fontFamily: 'var(--font-mono)', fontSize: 13, fontWeight: 700 }}>
-                      CODE: {privateCode}
-                    </span>
-                    <div style={{ display: 'flex', gap: 6 }}>
-                      <button type="button" className="btn btn-secondary btn-sm" onClick={copyRoomCode}>
-                        {copiedRoom ? <Check size={13} /> : <Copy size={13} />}
-                        {copiedRoom ? 'Copied' : 'Copy'}
-                      </button>
+                  <div style={{ display: 'grid', gap: 8 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                      <span className="private-code-chip">ROOM {privateCode}</span>
                       <button
                         type="button"
                         className="btn btn-ghost btn-sm"
-                        onClick={() => setPrivateCode('')}
+                        style={{ height: 28, padding: '0 8px' }}
+                        onClick={() => {
+                          if (inVoiceHere) void handleLeaveVoice()
+                          setPrivateCode('')
+                        }}
                       >
-                        Switch
+                        Leave
+                      </button>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={copyPrivateCode}>
+                        {copiedState === 'code' ? <Check size={13} /> : <Copy size={13} />}
+                        {copiedState === 'code' ? 'Copied' : 'Copy Code'}
+                      </button>
+                      <button type="button" className="btn btn-primary btn-sm" onClick={() => void sharePrivateLink()}>
+                        {copiedState === 'link' ? <Check size={13} /> : <Share2 size={13} />}
+                        {copiedState === 'link' ? 'Link Copied' : 'Share Link'}
                       </button>
                     </div>
                   </div>
@@ -388,7 +455,7 @@ export function CommHub({
                       className="btn btn-primary btn-sm btn-block"
                       onClick={() => setPrivateCode(randomRoomCode())}
                     >
-                      <Radio size={14} /> Create Private Voice &amp; Chat Room
+                      <Radio size={14} /> Create Private Room
                     </button>
                     <div style={{ display: 'flex', gap: 6 }}>
                       <input
@@ -418,21 +485,26 @@ export function CommHub({
               </div>
             )}
 
-            {/* Full-Duplex Voice Strip */}
+            {/* Full-Duplex Voice Stage Bar */}
             {(tab !== 'private' || privateCode) && (
               <div className={`comm-voice-bar ${inVoiceHere ? 'live' : ''}`}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                    <Headphones size={16} color={inVoiceHere ? 'var(--emerald-hi)' : 'var(--ink-2)'} />
+                    {inVoiceHere ? (
+                      <AudioLines size={16} color="var(--emerald-hi)" />
+                    ) : (
+                      <Headset size={16} color="var(--ink-2)" />
+                    )}
                     <div style={{ minWidth: 0 }}>
                       <strong style={{ display: 'block', fontSize: 13 }}>
-                        {inVoiceHere ? 'Full-Duplex Voice Live' : 'Voice Chat'}
+                        {inVoiceHere ? 'Voice Stage Live' : `Voice Stage (${voicePeers.length}/${voiceCap})`}
                       </strong>
                       <small className="muted" style={{ fontSize: 11 }}>
-                        {voiceNote ||
-                          (voicePeers.length > 0
-                            ? `${voicePeers.length} in voice · Echo-cancelled`
-                            : 'Simultaneous two-way audio')}
+                        {inVoiceHere
+                          ? voiceNote || 'Audio connected'
+                          : inVoiceElsewhere
+                            ? 'In voice in another room'
+                            : 'Echo-cancelled · Tap to talk'}
                       </small>
                     </div>
                   </div>
@@ -466,24 +538,58 @@ export function CommHub({
                       type="button"
                       className="btn btn-primary btn-sm"
                       disabled={voiceStatus === 'connecting'}
-                      onClick={() => void handleJoinVoice()}
+                      onClick={() => void handleJoinVoice(activeRoomId)}
                     >
-                      <Mic size={14} /> {voiceStatus === 'connecting' ? 'Joining…' : 'Join Voice'}
+                      <PhoneCall size={14} /> {inVoiceElsewhere ? 'Switch here' : 'Join Voice'}
                     </button>
                   )}
                 </div>
 
+                {/* Close-Range (<1m) Echo Guard Toggle */}
+                <div className="echo-guard-row">
+                  <button
+                    type="button"
+                    className={`echo-guard-pill ${closeRangeMode ? 'active' : ''}`}
+                    onClick={toggleEchoGuard}
+                    title="Auto-gates your mic while the other person speaks so two nearby phones never echo"
+                  >
+                    <ShieldAlert size={12} />
+                    <span>&lt;1m Echo Guard {closeRangeMode ? 'ON' : 'OFF'}</span>
+                  </button>
+                  {echoWarning && !closeRangeMode && (
+                    <span className="echo-warn-hint">Echo detected — turn on &lt;1m Guard</span>
+                  )}
+                </div>
+
+                {inVoiceHere && audioBlocked && (
+                  <button
+                    type="button"
+                    className="voice-unlock-btn"
+                    onClick={() => void voiceSessionRef.current?.unlockAudio()}
+                  >
+                    <Volume2 size={14} /> Tap to hear voice
+                  </button>
+                )}
+
                 {voicePeers.length > 0 && (
                   <div className="voice-peer-row">
-                    {voicePeers.map(p => (
-                      <span key={p.user_id} className="voice-peer-pill">
-                        <span className="avatar-circle" style={{ width: 20, height: 20 }}>
-                          {renderAvatar(p.avatar_url)}
+                    {voicePeers.map(p => {
+                      const isSpeaking = p.is_self
+                        ? !muted && micLevel > 0.08
+                        : speakingPeers.includes(p.user_id)
+                      return (
+                        <span
+                          key={p.user_id}
+                          className={`voice-peer-pill ${isSpeaking ? 'speaking' : ''}`}
+                        >
+                          <span className="avatar-circle" style={{ width: 20, height: 20 }}>
+                            {renderAvatar(p.avatar_url)}
+                          </span>
+                          <span>{p.is_self ? 'You' : p.display_name}</span>
+                          {p.muted && <MicOff size={11} color="var(--danger)" />}
                         </span>
-                        <span>{p.is_self ? 'You' : p.display_name}</span>
-                        {p.muted && <MicOff size={11} color="var(--danger)" />}
-                      </span>
-                    ))}
+                      )
+                    })}
                   </div>
                 )}
               </div>
@@ -494,11 +600,11 @@ export function CommHub({
               {tab === 'private' && !privateCode ? (
                 <div className="muted" style={{ textAlign: 'center', padding: '42px 14px', fontSize: 13 }}>
                   <Users size={22} style={{ opacity: 0.5, marginBottom: 8 }} />
-                  <div>Create a private room code and share it with a friend to talk &amp; chat anywhere in the app.</div>
+                  <div>Create a private room or paste a friend&apos;s code to hang out in text &amp; voice.</div>
                 </div>
               ) : messages.length === 0 ? (
                 <div className="muted" style={{ textAlign: 'center', padding: '42px 14px', fontSize: 13 }}>
-                  No messages yet. Say hello or drop a reaction below.
+                  No messages in {activeRoomLabel} yet. Say hello below.
                 </div>
               ) : (
                 messages.map(m => (
@@ -526,7 +632,6 @@ export function CommHub({
               </div>
             )}
 
-            {/* Quick Banter Chips & Composer */}
             {(tab !== 'private' || privateCode) && (
               <div className="comm-composer-wrap">
                 <div className="comm-quick-chips">

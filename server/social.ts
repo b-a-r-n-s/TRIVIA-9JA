@@ -67,6 +67,8 @@ export async function getChatRoom(session: SessionBundle, rawRoomId: string, aft
   }
 }
 
+const lastPostAtByUser = new Map<string, number>()
+
 export async function postChatMessage(
   session: SessionBundle,
   rawRoomId: string,
@@ -77,6 +79,20 @@ export async function postChatMessage(
   if (!text || text.length > 280) {
     throw Object.assign(new Error('Message must be 1–280 characters.'), { status: 400 })
   }
+  const nowMs = Date.now()
+  const prevMs = lastPostAtByUser.get(session.user.id) ?? 0
+  if (nowMs - prevMs < 1000) {
+    throw Object.assign(new Error('Slow down — wait a second before sending another message.'), {
+      status: 429,
+    })
+  }
+  lastPostAtByUser.set(session.user.id, nowMs)
+  if (lastPostAtByUser.size > 5000) {
+    for (const [uid, ts] of lastPostAtByUser.entries()) {
+      if (nowMs - ts > 10_000) lastPostAtByUser.delete(uid)
+    }
+  }
+
   const kind = bodyInput.kind === 'reaction' ? 'reaction' : 'text'
 
   const inserted = await query(
@@ -85,6 +101,18 @@ export async function postChatMessage(
      RETURNING id, room_id, sender_id, body, kind, created_at`,
     [roomId, session.user.id, text, kind],
   )
+
+  // Opportunistically cap room history at 200 recent messages so Lounge stays fast at scale
+  if (Math.random() < 0.08) {
+    void query(
+      `DELETE FROM chat_messages
+       WHERE room_id = $1
+         AND id NOT IN (
+           SELECT id FROM chat_messages WHERE room_id = $1 ORDER BY created_at DESC LIMIT 200
+         )`,
+      [roomId],
+    ).catch(() => {})
+  }
 
   const row = inserted.rows[0]
   return {
@@ -169,6 +197,30 @@ export async function handleRtcAction(
   const action = body.action
 
   if (action === 'join') {
+    const isLounge = roomId.startsWith('global')
+    const isPrivate = roomId.startsWith('private:') || roomId.startsWith('voice:')
+    const cap = isLounge ? 6 : isPrivate ? 8 : 6
+    const countRes = await query<{ cnt: number }>(
+      `SELECT count(*)::int AS cnt FROM voice_participants
+       WHERE room_id = $1 AND user_id <> $2 AND last_ping_at > now() - interval '18 seconds'`,
+      [roomId, session.user.id],
+    )
+    if ((countRes.rows[0]?.cnt ?? 0) >= cap) {
+      throw Object.assign(
+        new Error(
+          isLounge
+            ? 'Voice stage is full (6/6). Switch to another Lounge channel or open a Private Room.'
+            : `Private voice room is full (${cap}/${cap}).`,
+        ),
+        { status: 409 },
+      )
+    }
+
+    const preMaxRes = await query<{ max_id: number }>(
+      `SELECT COALESCE(MAX(id), 0)::int AS max_id FROM rtc_signals WHERE room_id = $1`,
+      [roomId],
+    )
+    const preJoinMaxId = preMaxRes.rows[0]?.max_id ?? 0
     await query(
       `INSERT INTO voice_participants (room_id, user_id, muted, joined_at, last_ping_at)
        VALUES ($1, $2, $3, now(), now())
@@ -176,13 +228,12 @@ export async function handleRtcAction(
        DO UPDATE SET muted = $3, last_ping_at = now()`,
       [roomId, session.user.id, Boolean(body.muted)],
     )
-    const sig = await query<{ id: number }>(
+    await query(
       `INSERT INTO rtc_signals (room_id, sender_id, target_id, kind, payload)
-       VALUES ($1, $2, NULL, 'join', '{}'::jsonb)
-       RETURNING id::int AS id`,
+       VALUES ($1, $2, NULL, 'join', '{}'::jsonb)`,
       [roomId, session.user.id],
     )
-    const state = await pollRtcSignals(session, roomId, sig.rows[0]?.id ?? 0, true)
+    const state = await pollRtcSignals(session, roomId, preJoinMaxId, true)
     return { ok: true, ...state }
   }
 

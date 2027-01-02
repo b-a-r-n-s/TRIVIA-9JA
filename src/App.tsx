@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { Brain, Compass, Crown, MessageSquare, Moon, Sun, Trophy, Volume2, VolumeX } from 'lucide-react'
+import { AudioLines, Brain, Compass, Crown, Headset, Moon, Sun, Trophy, Volume2, VolumeX } from 'lucide-react'
 import { api, type ActivePlayer, type BoardThemeId, type SessionBundle, type TriviaMode } from './lib/api'
 import { isSoundEnabled, setSoundEnabled, sfx } from './lib/sound'
 import {
@@ -45,7 +45,7 @@ const FALLBACK_SESSION: SessionBundle = {
   user: { id: 'local-preview', email: null, is_guest: true },
   profile: {
     user_id: 'local-preview',
-    display_name: 'NaijaPlayer',
+    display_name: 'Guest',
     username: null,
     avatar_url: 'bust:slate',
     age: null,
@@ -103,7 +103,8 @@ export default function App() {
 
   const [showProfile, setShowProfile] = useState(false)
   const [showComm, setShowComm] = useState(false)
-  const [commRoom, setCommRoom] = useState<ActiveCommRoom | null>(null)
+  const [privateRoomCode, setPrivateRoomCode] = useState<string | null>(null)
+  const [, setCommRoom] = useState<ActiveCommRoom | null>(null)
   const [unreadComm, setUnreadComm] = useState(0)
   const [voiceLive, setVoiceLive] = useState(false)
   const [authModal, setAuthModal] = useState<'register' | 'login' | null>(null)
@@ -150,6 +151,7 @@ export default function App() {
     const params = new URLSearchParams(window.location.search)
     const chessCode = params.get('chess')
     const triviaCode = params.get('trivia')
+    const roomCode = params.get('room')
     const baseHome = makeNavState({ section: 'arena' })
     window.history.replaceState(baseHome, '', window.location.pathname)
 
@@ -164,6 +166,12 @@ export default function App() {
       const next = makeNavState({ section: 'trivia', triviaView: tv })
       setSection('trivia')
       setTriviaView(tv)
+      window.history.pushState(next, '')
+      navRef.current = next
+    } else if (roomCode) {
+      const next = makeNavState({ section: 'arena', showComm: true })
+      setPrivateRoomCode(roomCode.replace(/[^a-zA-Z0-9]/g, '').toUpperCase())
+      setShowComm(true)
       window.history.pushState(next, '')
       navRef.current = next
     }
@@ -477,10 +485,10 @@ export default function App() {
               type="button"
               className={`icon-btn comm-trigger-btn ${voiceLive ? 'voice-live' : ''}`}
               onClick={openComm}
-              aria-label="Open text and voice chat"
-              title="Text & Voice Chat"
+              aria-label="Open voice and text chat"
+              title="Voice & Text Chat"
             >
-              <MessageSquare size={15} />
+              {voiceLive ? <AudioLines size={15} /> : <Headset size={15} />}
               {unreadComm > 0 && <span className="badge-dot">{unreadComm}</span>}
               {voiceLive && <span className="voice-active-pip" aria-hidden="true" />}
             </button>
@@ -648,10 +656,11 @@ export default function App() {
         </div>
       )}
 
-      {/* Core App-Wide Text & Full-Duplex Voice Chat Hub */}
+      {/* Core App-Wide Lounge & Private Voice/Text Room Drawer */}
       <CommHub
         session={session}
-        contextRoom={commRoom}
+        initialPrivateCode={privateRoomCode}
+        onClearInitialPrivateCode={() => setPrivateRoomCode(null)}
         open={showComm}
         onClose={closeComm}
         onUnreadChange={setUnreadComm}
@@ -671,6 +680,7 @@ export default function App() {
         <AuthModal
           initialMode={authModal}
           currentName={session.profile.display_name}
+          isGuest={session.user.is_guest}
           onClose={closeAuth}
           onAuthenticated={bundle => {
             setSession(bundle)

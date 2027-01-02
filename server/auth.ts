@@ -109,12 +109,42 @@ export type SessionBundle = {
   }
 }
 
-const GUEST_TITLES = ['Eagle', 'Lion', 'Crown', 'Spark', 'Lagos', 'Zaria', 'Benin', 'Abuja', 'Ife', 'Kano']
+const GUEST_HANDLES = [
+  'VelvetRook',
+  'ObsidianKing',
+  'SolarKnight',
+  'CrownGambit',
+  'NovaBlitz',
+  'ApexTactician',
+  'MidnightBishop',
+  'GoldTempo',
+  'SilentCheck',
+  'IronCastle',
+  'VelvetQueen',
+  'CipherRook',
+  'JadeKnight',
+  'AtlasGambit',
+  'VortexKing',
+  'OnyxQueen',
+  'KairoBlitz',
+  'SoraKnight',
+  'ZaraGambit',
+  'TobiRook',
+  'AmaraCrown',
+  'LekeVanguard',
+  'DamiTempo',
+]
 
-function randomGuestName(): string {
-  const word = GUEST_TITLES[Math.floor(Math.random() * GUEST_TITLES.length)]
-  const num = Math.floor(100 + Math.random() * 900)
-  return `Naija${word}_${num}`
+export function isLegacyGuestName(name?: string | null): boolean {
+  const trimmed = (name || '').trim()
+  if (!trimmed) return true
+  return /^Naija[A-Za-z]*(_\d+)?$/i.test(trimmed) || /^Naija\s+Player$/i.test(trimmed)
+}
+
+export function randomGuestName(): string {
+  const handle = GUEST_HANDLES[Math.floor(Math.random() * GUEST_HANDLES.length)]
+  const num = Math.floor(11 + Math.random() * 88)
+  return `${handle}${num}`
 }
 
 export async function loadSessionBundle(userId: string): Promise<SessionBundle | null> {
@@ -133,11 +163,20 @@ export async function loadSessionBundle(userId: string): Promise<SessionBundle |
   const row = res.rows[0]
   if (!row) return null
 
+  let resolvedName: string = row.display_name || 'Guest'
+  if (Boolean(row.is_guest) && isLegacyGuestName(row.display_name)) {
+    resolvedName = randomGuestName()
+    await query(
+      `UPDATE profiles SET display_name = $1, updated_at = now() WHERE user_id = $2`,
+      [resolvedName, row.id],
+    ).catch(() => {})
+  }
+
   return {
     user: { id: row.id, email: row.email ?? null, is_guest: Boolean(row.is_guest) },
     profile: {
       user_id: row.id,
-      display_name: row.display_name || 'Naija Player',
+      display_name: resolvedName,
       username: row.username ?? null,
       avatar_url: row.avatar_url || 'bust:slate',
       age: row.age ?? null,

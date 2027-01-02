@@ -92,6 +92,24 @@ export async function ensureSchema(): Promise<void> {
         await pool.query(SEED_SQL)
       }
     }
+    // Upgrade any legacy dummy guest names (e.g. NaijaZaria_412) so leaderboards & active lists stay clean
+    await pool.query(`
+      UPDATE profiles p
+      SET display_name = (
+        ARRAY[
+          'VelvetRook','ObsidianKing','SolarKnight','CrownGambit','NovaBlitz',
+          'ApexTactician','MidnightBishop','GoldTempo','SilentCheck','IronCastle',
+          'VelvetQueen','CipherRook','JadeKnight','AtlasGambit','VortexKing',
+          'OnyxQueen','KairoBlitz','SoraKnight','ZaraGambit','TobiRook',
+          'AmaraCrown','LekeVanguard','DamiTempo'
+        ]
+      )[1 + floor(random() * 23)::int] || (11 + floor(random() * 88)::int)::text,
+      updated_at = now()
+      FROM users u
+      WHERE p.user_id = u.id
+        AND u.is_guest = true
+        AND (p.display_name ~* '^Naija[A-Za-z]*(_[0-9]+)?$' OR p.display_name ~* '^Naija\\s+Player$')
+    `).catch(() => {})
   })().catch(err => {
     schemaReadyPromise = null
     throw err

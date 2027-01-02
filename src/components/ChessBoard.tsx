@@ -3,14 +3,15 @@ import { Chess, type Square } from 'chess.js'
 import QRCode from 'qrcode'
 import {
   ArrowLeft,
+  AudioLines,
   Camera,
   Check,
   Copy,
   Flag,
   Grid2x2,
   Handshake,
+  Headset,
   List,
-  MessageSquare,
   Mic,
   Palette,
   RefreshCw,
@@ -39,9 +40,11 @@ import {
 import { BOARD_THEMES, resolveBoardTheme } from '../lib/boardThemes'
 import {
   createSpeechRecognizer,
+  extractVoicePreview,
   isSpeechRecognitionSupported,
   parseVoiceChessAlternatives,
   type VoiceAccent,
+  type VoicePace,
   type VoiceSensitivity,
 } from '../lib/chessVoice'
 import { getActiveVoiceSession, subscribeP2pEvents } from '../lib/webrtcVoice'
@@ -50,6 +53,7 @@ import { preferred3dTier, supportsWebGL, type RenderTier } from '../three/device
 import type { CameraPreset } from '../three/PlayableChess3D'
 import { ErrorBoundary3D } from '../three/ErrorBoundary3D'
 import { ChessPieceSvg, renderAvatar } from './ChessPieces'
+import { MatchCommPanel } from './MatchCommPanel'
 
 const PlayableChess3D = lazy(() =>
   import('../three/PlayableChess3D').then(m => ({ default: m.PlayableChess3D })),
@@ -156,7 +160,19 @@ export function ChessBoard({
   const [displayBlackMs, setDisplayBlackMs] = useState(initialOnlineGame?.live_black_time_ms ?? 180_000)
 
   const [selectedSq, setSelectedSq] = useState<Square | null>(null)
-  const [premove, setPremove] = useState<{ from: Square; to: Square } | null>(null)
+  const [premoveQueue, setPremoveQueue] = useState<Array<{ from: Square; to: Square }>>([])
+  const [dragState, setDragState] = useState<{
+    from: Square
+    piece: { type: string; color: 'w' | 'b' }
+    startX: number
+    startY: number
+    x: number
+    y: number
+    active: boolean
+  } | null>(null)
+  const dragRef = useRef(dragState)
+  dragRef.current = dragState
+  const suppressClickSqRef = useRef<Square | null>(null)
   const [pendingPromo, setPendingPromo] = useState<{ from: Square; to: Square } | null>(null)
   const [flipped, setFlipped] = useState(() => {
     if (initialOnlineGame) return initialOnlineGame.black_id === session.user.id
@@ -167,7 +183,16 @@ export function ChessBoard({
   const [copiedState, setCopiedState] = useState<'code' | 'link' | 'pgn' | null>(null)
   const [qrUrl, setQrUrl] = useState<string | null>(null)
 
-  // Mobile-first Voice Command state (with accent & sensitivity tuning)
+  // Random Match radar & non-disruptive Match Chat state
+  const [rightRailTab, setRightRailTab] = useState<'moves' | 'chat'>('moves')
+  const [mobileMatchChatOpen, setMobileMatchChatOpen] = useState(false)
+  const [matchUnread, setMatchUnread] = useState(0)
+  const [matchVoiceLive, setMatchVoiceLive] = useState(false)
+  const [showWaitingInvite, setShowWaitingInvite] = useState(false)
+  const [waitElapsedSec, setWaitElapsedSec] = useState(0)
+  const [expandingSearch, setExpandingSearch] = useState(false)
+
+  // Mobile-first Voice Command state (with accent, sensitivity & slow-speaker pace tuning)
   const speechSupported = useMemo(() => isSpeechRecognitionSupported(), [])
   const [voiceListening, setVoiceListening] = useState(false)
   const [wakeModeOn, setWakeModeOn] = useState(false)
@@ -176,6 +201,9 @@ export function ChessBoard({
   )
   const [voiceSensitivity, setVoiceSensitivity] = useState<VoiceSensitivity>(
     () => (localStorage.getItem('trivia9ja.voiceSensitivity') as VoiceSensitivity) || 'adaptive',
+  )
+  const [voicePace, setVoicePace] = useState<VoicePace>(
+    () => (localStorage.getItem('trivia9ja.voicePace') as VoicePace) || 'standard',
   )
   const [voiceBanner, setVoiceBanner] = useState<{ text: string; tone: 'info' | 'ok' | 'warn' } | null>(null)
 
@@ -187,6 +215,8 @@ export function ChessBoard({
   const bannerTimerRef = useRef<number | null>(null)
   const pressStartRef = useRef<number>(0)
   const releaseTailRef = useRef<number | null>(null)
+  const silenceTimerRef = useRef<number | null>(null)
+  const settleTimerRef = useRef<number | null>(null)
   const voiceHandledRef = useRef<boolean>(false)
 
   const currentFen = isOnline ? onlineGame?.fen || new Chess().fen() : localFen
@@ -410,11 +440,21 @@ export function ChessBoard({
     return map
   }, [chess, selectedSq, isMyTurn, canPremove, playerColor])
 
+  const queuePremove = useCallback((from: Square, to: Square) => {
+    setPremoveQueue(prev => {
+      const last = prev[prev.length - 1]
+      if (last && last.from === from && last.to === to) return prev
+      return [...prev, { from, to }].slice(-3)
+    })
+    setSelectedSq(null)
+    sfx.click()
+  }, [])
+
   const executeMove = useCallback(
-    async (from: Square, to: Square, promotion?: 'q' | 'r' | 'b' | 'n') => {
+    async (from: Square, to: Square, promotion?: 'q' | 'r' | 'b' | 'n', fromPremove = false) => {
       setSelectedSq(null)
       setPendingPromo(null)
-      setPremove(null)
+      if (!fromPremove) setPremoveQueue([])
       setError(null)
 
       if (!isOnline) {
@@ -521,69 +561,89 @@ export function ChessBoard({
     [aiConfig, busyMove, isOnline, localFen, localMoves, onSessionRefresh, onlineGame],
   )
 
-  // Auto-fire queued premove the exact millisecond our turn arrives!
+  // Auto-fire queued premove the exact millisecond our turn arrives (Chess.com semantics)!
   useEffect(() => {
-    if (!isMyTurn || !premove || busyMove) return
-    const queued = premove
-    setPremove(null)
+    if (!isMyTurn || premoveQueue.length === 0 || busyMove) return
+    const [nextPm, ...rest] = premoveQueue
 
-    const legalFrom = chess.moves({ square: queued.from, verbose: true })
-    const match = legalFrom.find(m => m.to === queued.to)
-    if (!match) return
+    const legalFrom = chess.moves({ square: nextPm.from, verbose: true })
+    const match = legalFrom.find(m => m.to === nextPm.to)
+    if (!match) {
+      // Opponent's move invalidated the queued premove — clear entire queue cleanly
+      setPremoveQueue([])
+      return
+    }
 
+    setPremoveQueue(rest)
     const promo = match.promotion ? 'q' : undefined
-    void executeMove(queued.from, queued.to, promo)
-  }, [isMyTurn, premove, busyMove, chess, executeMove])
+    void executeMove(nextPm.from, nextPm.to, promo, true)
+  }, [isMyTurn, premoveQueue, busyMove, chess, executeMove])
+
+  // Clear premove queue on Escape
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelectedSq(null)
+        setPremoveQueue([])
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
+  const resolveCastlePremoveTarget = useCallback(
+    (fromSq: Square, toSq: Square): Square | null => {
+      if (!playerColor) return null
+      const sel = chess.get(fromSq)
+      const target = chess.get(toSq)
+      if (!sel || sel.type !== 'k' || sel.color !== playerColor) return null
+      if (!target || target.type !== 'r' || target.color !== playerColor) return null
+      if (playerColor === 'w' && fromSq === 'e1') {
+        return toSq === 'h1' ? 'g1' : toSq === 'a1' ? 'c1' : null
+      }
+      if (playerColor === 'b' && fromSq === 'e8') {
+        return toSq === 'h8' ? 'g8' : toSq === 'a8' ? 'c8' : null
+      }
+      return null
+    },
+    [chess, playerColor],
+  )
 
   const handleSquareClick = useCallback(
     (sq: Square) => {
-      if (busyMove || isGameOver || isWaiting) return
+      if (suppressClickSqRef.current === sq) {
+        suppressClickSqRef.current = null
+        return
+      }
+      if (isGameOver || isWaiting) return
       const piece = chess.get(sq)
 
-      // Premove queueing while waiting for opponent
+      // Premove queueing while waiting for opponent OR AI — intentionally BEFORE busyMove guard
       if (canPremove && playerColor) {
-        if (selectedSq && legalTargets.has(sq)) {
-          setPremove({ from: selectedSq, to: sq })
-          setSelectedSq(null)
-          sfx.click()
-          return
-        }
         // Allow castling premove by clicking your own Rook while King is selected
-        if (selectedSq && piece && piece.color === playerColor && piece.type === 'r') {
-          const sel = chess.get(selectedSq)
-          if (sel?.type === 'k' && sel.color === playerColor) {
-            const targetCastle: Square | null =
-              playerColor === 'w' && selectedSq === 'e1'
-                ? sq === 'h1'
-                  ? 'g1'
-                  : sq === 'a1'
-                    ? 'c1'
-                    : null
-                : playerColor === 'b' && selectedSq === 'e8'
-                  ? sq === 'h8'
-                    ? 'g8'
-                    : sq === 'a8'
-                      ? 'c8'
-                      : null
-                  : null
-            if (targetCastle) {
-              setPremove({ from: selectedSq, to: targetCastle })
-              setSelectedSq(null)
-              sfx.click()
-              return
-            }
+        if (selectedSq) {
+          const castleTarget = resolveCastlePremoveTarget(selectedSq, sq)
+          if (castleTarget) {
+            queuePremove(selectedSq, castleTarget)
+            return
           }
         }
+        // Clicking your own piece switches selection (like Chess.com) instead of premoving onto it
         if (piece && piece.color === playerColor) {
           setSelectedSq(sq === selectedSq ? null : sq)
-        } else {
-          setSelectedSq(null)
-          setPremove(null)
+          return
         }
+        if (selectedSq && legalTargets.has(sq)) {
+          queuePremove(selectedSq, sq)
+          return
+        }
+        // Clicking an empty non-target square clears selection AND cancels queued premoves
+        setSelectedSq(null)
+        setPremoveQueue([])
         return
       }
 
-      if (!isMyTurn) return
+      if (!isMyTurn || busyMove) return
 
       // Intuitive castling by clicking your own Rook while your King is selected
       if (selectedSq) {
@@ -609,10 +669,144 @@ export function ChessBoard({
         setSelectedSq(null)
       }
     },
-    [busyMove, canPremove, chess, executeMove, isGameOver, isMyTurn, isWaiting, legalTargets, playerColor, selectedSq],
+    [
+      busyMove,
+      canPremove,
+      chess,
+      executeMove,
+      isGameOver,
+      isMyTurn,
+      isWaiting,
+      legalTargets,
+      playerColor,
+      queuePremove,
+      resolveCastlePremoveTarget,
+      selectedSq,
+    ],
   )
 
-  // Process spoken chess alternatives (strictly turn-locked, evaluates top 5 hypotheses!)
+  // Smooth 2D pointer drag-and-drop (desktop mouse + mobile touch) for moves AND premoves
+  const startBoardDrag = useCallback(
+    (e: React.PointerEvent, sq: Square) => {
+      if (isGameOver || isWaiting || !playerColor) return
+      if (e.pointerType === 'mouse' && e.button !== 0) return
+      const piece = chess.get(sq)
+      if (!piece || piece.color !== playerColor) return
+      setDragState({
+        from: sq,
+        piece: { type: piece.type, color: piece.color },
+        startX: e.clientX,
+        startY: e.clientY,
+        x: e.clientX,
+        y: e.clientY,
+        active: false,
+      })
+    },
+    [chess, isGameOver, isWaiting, playerColor],
+  )
+
+  useEffect(() => {
+    if (!dragState) return
+
+    const onMove = (e: PointerEvent) => {
+      const cur = dragRef.current
+      if (!cur) return
+      const dist = Math.hypot(e.clientX - cur.startX, e.clientY - cur.startY)
+      const nowActive = cur.active || dist >= 6
+      if (nowActive && !cur.active) {
+        setSelectedSq(cur.from)
+      }
+      setDragState({ ...cur, x: e.clientX, y: e.clientY, active: nowActive })
+    }
+
+    const onUp = (e: PointerEvent) => {
+      const cur = dragRef.current
+      setDragState(null)
+      if (!cur || !cur.active || !playerColor) return
+      suppressClickSqRef.current = cur.from
+
+      const hit = document.elementFromPoint(e.clientX, e.clientY)
+      const sqEl = hit?.closest('[data-square]') as HTMLElement | null
+      const dropSq = sqEl?.getAttribute('data-square') as Square | null
+      if (!dropSq || dropSq === cur.from) return
+
+      if (canPremove) {
+        const castleTarget = resolveCastlePremoveTarget(cur.from, dropSq)
+        if (castleTarget) {
+          queuePremove(cur.from, castleTarget)
+          return
+        }
+        const targets = getPremoveTargets(chess, cur.from, playerColor)
+        if (targets.has(dropSq)) {
+          queuePremove(cur.from, dropSq)
+        }
+      } else if (isMyTurn && !busyMove) {
+        const castleTarget = resolveCastlingRookClick(chess, cur.from, dropSq)
+        if (castleTarget) {
+          void executeMove(cur.from, castleTarget)
+          return
+        }
+        const legal = chess.moves({ square: cur.from, verbose: true }).some(m => m.to === dropSq)
+        if (legal) {
+          if (isPromotionMove(chess, cur.from, dropSq)) {
+            setPendingPromo({ from: cur.from, to: dropSq })
+          } else {
+            void executeMove(cur.from, dropSq)
+          }
+        }
+      }
+    }
+
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+    return () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+    }
+  }, [
+    Boolean(dragState),
+    busyMove,
+    canPremove,
+    chess,
+    executeMove,
+    isMyTurn,
+    playerColor,
+    queuePremove,
+    resolveCastlePremoveTarget,
+  ])
+
+  // Live elapsed timer for Random Match radar waiting card
+  useEffect(() => {
+    if (!isWaiting) {
+      setWaitElapsedSec(0)
+      setShowWaitingInvite(false)
+      return
+    }
+    const started = Date.now()
+    const id = window.setInterval(() => {
+      setWaitElapsedSec(Math.floor((Date.now() - started) / 1000))
+    }, 1000)
+    return () => window.clearInterval(id)
+  }, [isWaiting, onlineGame?.id])
+
+  const clearVoiceTimers = useCallback(() => {
+    if (silenceTimerRef.current !== null) {
+      window.clearTimeout(silenceTimerRef.current)
+      silenceTimerRef.current = null
+    }
+    if (settleTimerRef.current !== null) {
+      window.clearTimeout(settleTimerRef.current)
+      settleTimerRef.current = null
+    }
+    if (releaseTailRef.current !== null) {
+      window.clearTimeout(releaseTailRef.current)
+      releaseTailRef.current = null
+    }
+  }, [])
+
+  // Process spoken chess alternatives (supports slow speech, pauses, stutters, self-corrections & cancel!)
   const handleSpokenAlternatives = useCallback(
     (alternatives: string[], isFinal: boolean, requireWakeWord: boolean) => {
       if (voiceHandledRef.current && !requireWakeWord) return
@@ -625,56 +819,88 @@ export function ChessBoard({
         return
       }
 
-      // Show live interim transcript so the speaker sees what the mic is hearing in real time
-      if (!isFinal && !requireWakeWord) {
-        flashVoiceBanner(`🎙 "${primary}…"`, 'info', 2500)
-        // Allow fast interim fire ONLY on strict 2+ word exact matches (prevents clipping "e4 to e5" at "e4")
-        if (primary.split(/\s+/).length >= 2) {
-          const quick = parseVoiceChessAlternatives(chess, alternatives, {
-            requireWakeWord: false,
-            sensitivity: 'strict',
-          })
-          if (quick.kind === 'move') {
-            voiceHandledRef.current = true
-            flashVoiceBanner(`🎙 "${quick.spoken}" → ${quick.move.san}`, 'ok', 2200)
-            void executeMove(quick.from, quick.to, quick.promotion)
-            recognizerRef.current?.stop()
-          }
-        }
-        return
-      }
-
       const parsed = parseVoiceChessAlternatives(chess, alternatives, {
         requireWakeWord,
         sensitivity: voiceSensitivity,
       })
-      if (parsed.kind === 'ignored') return
+
+      // Immediate voice cancel ("cancel", "never mind", "stop move")
+      if (parsed.kind === 'cancel') {
+        clearVoiceTimers()
+        voiceHandledRef.current = true
+        setSelectedSq(null)
+        flashVoiceBanner('🎙 Cancelled', 'info', 1800)
+        if (!requireWakeWord) recognizerRef.current?.stop()
+        return
+      }
+
+      // Reset patient silence timer whenever new speech arrives
+      if (!requireWakeWord) {
+        const patienceMs = voicePace === 'patient' ? 3500 : 1800
+        if (silenceTimerRef.current !== null) window.clearTimeout(silenceTimerRef.current)
+        silenceTimerRef.current = window.setTimeout(() => {
+          recognizerRef.current?.stop()
+        }, patienceMs)
+      }
+
+      // Any partial update cancels a pending settle countdown so self-corrections ("no wait f3") work cleanly
+      if (settleTimerRef.current !== null) {
+        window.clearTimeout(settleTimerRef.current)
+        settleTimerRef.current = null
+      }
 
       if (parsed.kind === 'move') {
-        voiceHandledRef.current = true
-        flashVoiceBanner(
-          `🎙 "${parsed.spoken}" → ${parsed.move.san}${parsed.fuzzy ? ' (matched)' : ''}`,
-          'ok',
-          2400,
-        )
-        void executeMove(parsed.from, parsed.to, parsed.promotion)
-        if (!requireWakeWord) {
+        if (requireWakeWord) {
+          if (!isFinal) return
+          voiceHandledRef.current = true
+          flashVoiceBanner(
+            `🎙 "${parsed.spoken}" → ${parsed.move.san}${parsed.fuzzy ? ' (matched)' : ''}`,
+            'ok',
+            2400,
+          )
+          void executeMove(parsed.from, parsed.to, parsed.promotion)
+          return
+        }
+
+        // Highlight destination preview and give a crisp 550ms settle beat so user can say "wait" / "cancel"
+        setSelectedSq(parsed.from)
+        flashVoiceBanner(`🎙 ${parsed.move.san} · Playing…`, 'ok', 1800)
+        settleTimerRef.current = window.setTimeout(() => {
+          settleTimerRef.current = null
+          if (voiceHandledRef.current) return
+          voiceHandledRef.current = true
+          clearVoiceTimers()
+          flashVoiceBanner(
+            `🎙 "${parsed.spoken}" → ${parsed.move.san}${parsed.fuzzy ? ' (matched)' : ''}`,
+            'ok',
+            2200,
+          )
+          void executeMove(parsed.from, parsed.to, parsed.promotion)
           recognizerRef.current?.stop()
+        }, 550)
+        return
+      }
+
+      // Stage-1 partial preview: as soon as "Queen…" or "e2…" is heard, highlight it on the board & wait patiently!
+      if (!requireWakeWord) {
+        const preview = extractVoicePreview(chess, primary)
+        if (preview) {
+          if (preview.highlightSq) setSelectedSq(preview.highlightSq)
+          flashVoiceBanner(`🎙 ${preview.label}`, 'info', voicePace === 'patient' ? 4200 : 2800)
+          return
         }
-      } else if (isFinal) {
-        if (parsed.kind === 'ambiguous') {
-          flashVoiceBanner(parsed.message, 'warn', 3600)
-        } else if (!requireWakeWord) {
-          flashVoiceBanner(parsed.message, 'warn', 3200)
-        }
+        flashVoiceBanner(`🎙 "${primary}…"`, 'info', 2500)
+      }
+
+      if (isFinal && !requireWakeWord && parsed.kind === 'ambiguous') {
+        flashVoiceBanner(parsed.message, 'warn', 3600)
       }
     },
-    [chess, executeMove, flashVoiceBanner, isMyTurn, voiceSensitivity],
+    [chess, clearVoiceTimers, executeMove, flashVoiceBanner, isMyTurn, voicePace, voiceSensitivity],
   )
 
-  // Smart Mobile Tap-OR-Hold Voice Button:
-  // - Quick Tap (<350ms): latches open until you finish speaking (never cuts off on tap!)
-  // - Hold (>=350ms): keeps a 550ms trailing grace window on release so final syllable ("f3") isn't clipped!
+  // Patient rolling voice command listener:
+  // Uses continuous + stitchRolling so pauses ("Queen..." [pause] "...to f3") never chop the command!
   const startHoldVoiceCommand = () => {
     if (!speechSupported) {
       flashVoiceBanner('Voice commands need Chrome, Edge, or Safari.', 'warn')
@@ -684,10 +910,7 @@ export function ChessBoard({
       flashVoiceBanner('Tap or hold 🎙 Move when it is your turn.', 'warn')
       return
     }
-    if (releaseTailRef.current !== null) {
-      window.clearTimeout(releaseTailRef.current)
-      releaseTailRef.current = null
-    }
+    clearVoiceTimers()
     if (voiceListening) {
       recognizerRef.current?.stop()
       return
@@ -696,21 +919,30 @@ export function ChessBoard({
     pressStartRef.current = Date.now()
     voiceHandledRef.current = false
 
-    // Release outbound WebRTC mic cleanly during mobile voice command so Android/iOS OS audio never collides
     getActiveVoiceSession()?.pauseMicForVoiceCommand(true)
     setVoiceListening(true)
-    flashVoiceBanner('🎙 Speak move (e.g. "queen to f3", "e2 to e4", "castle")', 'info', 5500)
+    const patienceMs = voicePace === 'patient' ? 3500 : 1800
+    flashVoiceBanner(
+      voicePace === 'patient'
+        ? '🎙 Patient mode — take your time (e.g. "queen… to f3")'
+        : '🎙 Speak move (e.g. "queen to f3", "e2 to e4", "castle")',
+      'info',
+      patienceMs + 2500,
+    )
 
     const rec = createSpeechRecognizer({
-      continuous: false,
+      continuous: true,
+      stitchRolling: true,
       lang: voiceAccent,
       onResult: (alts, isFinal) => handleSpokenAlternatives(alts, isFinal, false),
       onEnd: () => {
+        clearVoiceTimers()
         setVoiceListening(false)
         recognizerRef.current = null
         getActiveVoiceSession()?.pauseMicForVoiceCommand(false)
       },
       onError: msg => {
+        clearVoiceTimers()
         flashVoiceBanner(msg, 'warn', 3200)
         setVoiceListening(false)
         recognizerRef.current = null
@@ -719,19 +951,23 @@ export function ChessBoard({
     })
     recognizerRef.current = rec
     rec?.start()
+    // Safety auto-stop if nothing at all is heard
+    silenceTimerRef.current = window.setTimeout(() => {
+      recognizerRef.current?.stop()
+    }, voicePace === 'patient' ? 6500 : 4200)
   }
 
   const stopHoldVoiceCommand = () => {
     if (!recognizerRef.current || wakeModeOn) return
     const heldMs = Date.now() - pressStartRef.current
-    // If user did a quick tap (<350ms), KEEP listening until SpeechRecognition finishes their phrase!
+    // Quick tap (<350ms) stays open patiently until speaker finishes & silence window expires
     if (heldMs < 350) return
-    // If user held the button, wait 550ms trailing decode window so final phoneme isn't clipped!
+    // Hold-release waits trailing grace window so final syllable isn't clipped
     if (releaseTailRef.current !== null) window.clearTimeout(releaseTailRef.current)
     releaseTailRef.current = window.setTimeout(() => {
       recognizerRef.current?.stop()
       releaseTailRef.current = null
-    }, 550)
+    }, 650)
   }
 
   // Optional Hands-Free Wake-Word mode ("Move queen to f3") — strictly ignores banter without wake word!
@@ -873,17 +1109,98 @@ export function ChessBoard({
 
   if (isWaiting && onlineGame) {
     const shareLink = `${window.location.origin}/?chess=${onlineGame.invite_code}`
+    const isPrivate = onlineGame.mode === 'private'
+    const mins = Math.floor(waitElapsedSec / 60)
+    const secs = String(waitElapsedSec % 60).padStart(2, '0')
+
+    const handleMatchAnySpeed = async () => {
+      if (expandingSearch) return
+      setExpandingSearch(true)
+      try {
+        const res = await api.chessQuickMatch(onlineGame.time_control, true)
+        setOnlineGame(res.game)
+      } catch (e) {
+        setError(e instanceof Error ? e.message : 'Could not expand search.')
+      } finally {
+        setExpandingSearch(false)
+      }
+    }
+
+    if (!isPrivate) {
+      return (
+        <div className="panel result-card matchmaking-radar-card">
+          <div className="radar-pulse-wrap" aria-hidden="true">
+            <span className="radar-ring r1" />
+            <span className="radar-ring r2" />
+            <span className="radar-core" />
+          </div>
+          <span className="eyebrow brass">RANDOM MATCH</span>
+          <h2 className="h2-section" style={{ marginTop: 8 }}>
+            Finding opponent…
+          </h2>
+          <p className="muted" style={{ marginTop: 6, fontSize: 13.5 }}>
+            {onlineGame.time_control} · Elapsed <strong style={{ fontFamily: 'var(--font-mono)' }}>{mins}:{secs}</strong>
+          </p>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center', marginTop: 18 }}>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={expandingSearch}
+              onClick={() => void handleMatchAnySpeed()}
+            >
+              {expandingSearch ? 'Searching…' : 'Match Any Speed'}
+            </button>
+            <button type="button" className="btn btn-danger btn-sm" onClick={handleCancelWaiting}>
+              <XCircle size={15} /> Cancel Search
+            </button>
+          </div>
+
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            style={{ marginTop: 14, fontSize: 12 }}
+            onClick={() => setShowWaitingInvite(v => !v)}
+          >
+            {showWaitingInvite ? 'Hide optional invite code' : 'Or invite a friend with a code'}
+          </button>
+
+          {showWaitingInvite && onlineGame.invite_code && (
+            <div className="invite-box" style={{ marginTop: 10 }}>
+              <span className="invite-code-text">{onlineGame.invite_code}</span>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => copyHelper('code', onlineGame.invite_code!)}
+                >
+                  {copiedState === 'code' ? <Check size={14} /> : <Copy size={14} />}
+                  {copiedState === 'code' ? 'Copied' : 'Code'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => copyHelper('link', shareLink)}
+                >
+                  {copiedState === 'link' ? <Check size={14} /> : <Share2 size={14} />}
+                  {copiedState === 'link' ? 'Copied' : 'Link'}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )
+    }
+
     return (
       <div className="panel result-card">
-        <span className="eyebrow brass">
-          {onlineGame.mode === 'private' ? 'PRIVATE CHESS INVITE' : 'SEEKING LIVE OPPONENT'}
-        </span>
+        <span className="eyebrow brass">PLAY A FRIEND</span>
         <h2 className="h2-section" style={{ marginTop: 8 }}>
-          Waiting for opponent…
+          Waiting for friend…
         </h2>
         <p className="muted" style={{ marginTop: 8 }}>
           Time control: <strong>{onlineGame.time_control}</strong>. Share the link or QR code below—the
-          board launches automatically when they join.
+          match starts automatically when they join.
         </p>
 
         {onlineGame.invite_code && (
@@ -918,7 +1235,7 @@ export function ChessBoard({
 
         <div style={{ marginTop: 18 }}>
           <button type="button" className="btn btn-danger btn-sm" onClick={handleCancelWaiting}>
-            <XCircle size={15} /> Cancel Seek
+            <XCircle size={15} /> Cancel Invite
           </button>
         </div>
       </div>
@@ -952,9 +1269,9 @@ export function ChessBoard({
     <div
       className="chess-immersive-stage"
       onContextMenu={e => {
-        if (premove) {
+        if (premoveQueue.length > 0) {
           e.preventDefault()
-          setPremove(null)
+          setPremoveQueue([])
         }
       }}
     >
@@ -991,7 +1308,7 @@ export function ChessBoard({
               selectedSq={selectedSq}
               legalTargets={legalTargets}
               isPremoveMode={canPremove}
-              premove={premove}
+              premoves={premoveQueue}
               lastMove={lastMove}
               inCheckSq={inCheckKingSq}
               onSquareClick={handleSquareClick}
@@ -1011,7 +1328,8 @@ export function ChessBoard({
                   const isDarkSq = (FILES.indexOf(file) + Number(rank)) % 2 === 1
                   const piece = chess.get(sq)
                   const isSelected = selectedSq === sq
-                  const isPremoveSq = premove && (premove.from === sq || premove.to === sq)
+                  const isDraggingFrom = Boolean(dragState?.active && dragState.from === sq)
+                  const isPremoveSq = premoveQueue.some(pm => pm.from === sq || pm.to === sq)
                   const isLast = lastMove && (lastMove.from === sq || lastMove.to === sq)
                   const isCheckSq = inCheckKingSq === sq
                   const isLegal = legalTargets.has(sq)
@@ -1021,15 +1339,24 @@ export function ChessBoard({
                     <button
                       key={sq}
                       type="button"
+                      data-square={sq}
                       className={`chess-square ${isDarkSq ? 'dark' : ''} ${isLast ? 'last-move' : ''} ${
                         isPremoveSq ? 'premove-sq' : ''
                       } ${isSelected ? 'selected' : ''} ${isCheckSq ? 'in-check' : ''}`}
+                      onPointerDown={e => startBoardDrag(e, sq)}
                       onClick={() => handleSquareClick(sq)}
                       aria-label={`Square ${sq}`}
                     >
                       {fIdx === 0 && <span className="coord-rank">{rank}</span>}
                       {rIdx === 7 && <span className="coord-file">{file}</span>}
-                      {piece && <ChessPieceSvg type={piece.type} color={piece.color} />}
+                      {piece && (
+                        <span
+                          className={`chess-piece-slot ${isDraggingFrom ? 'is-dragging' : ''}`}
+                          aria-hidden="true"
+                        >
+                          <ChessPieceSvg type={piece.type} color={piece.color} />
+                        </span>
+                      )}
                       {isLegal && !isCaptureTarget && <span className="legal-dot" />}
                       {isLegal && isCaptureTarget && <span className="legal-capture-ring" />}
                     </button>
@@ -1041,19 +1368,34 @@ export function ChessBoard({
         </div>
       )}
 
+      {/* Floating dragged piece ghost for 2D desktop & touch drag-and-drop */}
+      {dragState?.active && (
+        <div
+          className="chess-drag-ghost"
+          style={{ left: dragState.x, top: dragState.y }}
+          aria-hidden="true"
+        >
+          <ChessPieceSvg
+            type={dragState.piece.type as 'p' | 'r' | 'n' | 'b' | 'q' | 'k'}
+            color={dragState.piece.color}
+          />
+        </div>
+      )}
+
       {/* Voice Command Live Transcript / Premove Status Floating Banner */}
-      {(voiceBanner || premove) && (
+      {(voiceBanner || premoveQueue.length > 0) && (
         <div className="chess-status-toast-wrap">
           {voiceBanner && (
             <div className={`chess-toast tone-${voiceBanner.tone}`}>{voiceBanner.text}</div>
           )}
-          {premove && (
+          {premoveQueue.length > 0 && (
             <button
               type="button"
               className="chess-toast tone-premove"
-              onClick={() => setPremove(null)}
+              onClick={() => setPremoveQueue([])}
             >
-              Premove {premove.from}→{premove.to} · Tap to cancel
+              Premove {premoveQueue[0].from}→{premoveQueue[0].to}
+              {premoveQueue.length > 1 ? ` (+${premoveQueue.length - 1})` : ''} · Tap or right-click to cancel
             </button>
           )}
         </div>
@@ -1067,17 +1409,38 @@ export function ChessBoard({
             <span className="hud-label-sm">Lobby</span>
           </button>
 
-          {onOpenComm && (
+          {isOnline && onlineGame ? (
             <button
               type="button"
-              className={`hud-pill-btn ${voiceLive ? 'hud-voice-active' : ''}`}
-              onClick={onOpenComm}
-              aria-label="Open match chat and voice"
+              className={`hud-pill-btn ${matchVoiceLive ? 'hud-voice-active' : ''}`}
+              onClick={() => {
+                if (window.innerWidth <= 980) {
+                  setMobileMatchChatOpen(v => !v)
+                } else {
+                  setRightRailTab(t => (t === 'chat' ? 'moves' : 'chat'))
+                }
+              }}
+              aria-label="Toggle opponent chat and voice"
+              title="Opponent Chat & Voice"
             >
-              <MessageSquare size={14} />
+              {matchVoiceLive ? <AudioLines size={14} /> : <Headset size={14} />}
               <span className="hud-label-sm">Chat</span>
-              {unreadComm > 0 && <span className="badge-dot">{unreadComm}</span>}
+              {matchUnread > 0 && <span className="badge-dot">{matchUnread}</span>}
             </button>
+          ) : (
+            onOpenComm && (
+              <button
+                type="button"
+                className={`hud-pill-btn ${voiceLive ? 'hud-voice-active' : ''}`}
+                onClick={onOpenComm}
+                aria-label="Open lounge voice and text chat"
+                title="Lounge Voice & Text"
+              >
+                {voiceLive ? <AudioLines size={14} /> : <Headset size={14} />}
+                <span className="hud-label-sm">Lounge</span>
+                {unreadComm > 0 && <span className="badge-dot">{unreadComm}</span>}
+              </button>
+            )
           )}
         </div>
 
@@ -1359,6 +1722,19 @@ export function ChessBoard({
                     <option value="strict">Strict Exact</option>
                   </select>
                 </div>
+                <select
+                  aria-label="Voice speech pace"
+                  className="voice-mini-select"
+                  value={voicePace}
+                  onChange={e => {
+                    const next = e.target.value as VoicePace
+                    setVoicePace(next)
+                    localStorage.setItem('trivia9ja.voicePace', next)
+                  }}
+                >
+                  <option value="standard">Pace: Standard (1.8s pause)</option>
+                  <option value="patient">Pace: Patient (3.5s · stutter-safe)</option>
+                </select>
               </div>
             )}
             {isOnline && onlineGame?.draw_offer_by && onlineGame.draw_offer_by !== session.user.id && (
@@ -1377,36 +1753,79 @@ export function ChessBoard({
           </div>
         )}
 
-        <div className="hud-glass-card">
-          <div className="section-header" style={{ marginBottom: 8 }}>
-            <span className="eyebrow">MOVES ({moves.length})</span>
+        {isOnline && onlineGame && (
+          <div className="rail-seg-tabs" role="tablist" aria-label="Match panel">
             <button
               type="button"
-              className="btn btn-ghost btn-sm"
-              style={{ height: 26, padding: '0 8px', fontSize: 11 }}
-              disabled={moves.length === 0}
-              onClick={() => copyHelper('pgn', chess.pgn() || moves.map(m => m.san).join(' '))}
+              role="tab"
+              aria-selected={rightRailTab === 'moves'}
+              className={`rail-seg-tab ${rightRailTab === 'moves' ? 'active' : ''}`}
+              onClick={() => setRightRailTab('moves')}
             >
-              {copiedState === 'pgn' ? <Check size={12} /> : <Copy size={12} />}
-              {copiedState === 'pgn' ? 'Copied' : 'PGN'}
+              Moves ({moves.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={rightRailTab === 'chat'}
+              className={`rail-seg-tab ${rightRailTab === 'chat' ? 'active' : ''}`}
+              onClick={() => setRightRailTab('chat')}
+            >
+              Opponent Chat
+              {matchVoiceLive && <span className="rail-voice-pip" aria-hidden="true" />}
+              {matchUnread > 0 && rightRailTab !== 'chat' && (
+                <span className="rail-unread-pill">{matchUnread}</span>
+              )}
             </button>
           </div>
-          <div className="hud-move-tape" ref={moveListRef}>
-            {movePairs.length === 0 ? (
-              <div className="muted" style={{ textAlign: 'center', paddingTop: 54, fontSize: 12 }}>
-                White to move
-              </div>
-            ) : (
-              movePairs.map(pair => (
-                <div key={pair.num} className="move-pair-row">
-                  <span className="move-num">{pair.num}.</span>
-                  <span>{pair.white || ''}</span>
-                  <span>{pair.black || ''}</span>
-                </div>
-              ))
-            )}
+        )}
+
+        {isOnline && onlineGame && rightRailTab === 'chat' ? (
+          <div className="hud-glass-card" style={{ padding: 10 }}>
+            <MatchCommPanel
+              roomId={`chess:${onlineGame.id}`}
+              opponentName={
+                (onlineGame.white_id === session.user.id
+                  ? onlineGame.black_name
+                  : onlineGame.white_name) || 'Opponent'
+              }
+              session={session}
+              onUnreadChange={setMatchUnread}
+              onVoiceStateChange={setMatchVoiceLive}
+            />
           </div>
-        </div>
+        ) : (
+          <div className="hud-glass-card">
+            <div className="section-header" style={{ marginBottom: 8 }}>
+              <span className="eyebrow">MOVES ({moves.length})</span>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                style={{ height: 26, padding: '0 8px', fontSize: 11 }}
+                disabled={moves.length === 0}
+                onClick={() => copyHelper('pgn', chess.pgn() || moves.map(m => m.san).join(' '))}
+              >
+                {copiedState === 'pgn' ? <Check size={12} /> : <Copy size={12} />}
+                {copiedState === 'pgn' ? 'Copied' : 'PGN'}
+              </button>
+            </div>
+            <div className="hud-move-tape" ref={moveListRef}>
+              {movePairs.length === 0 ? (
+                <div className="muted" style={{ textAlign: 'center', paddingTop: 54, fontSize: 12 }}>
+                  White to move
+                </div>
+              ) : (
+                movePairs.map(pair => (
+                  <div key={pair.num} className="move-pair-row">
+                    <span className="move-num">{pair.num}.</span>
+                    <span>{pair.white || ''}</span>
+                    <span>{pair.black || ''}</span>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
 
         {error && <div className="alert alert-error" style={{ margin: 0 }}>{error}</div>}
 
@@ -1449,6 +1868,24 @@ export function ChessBoard({
           </div>
         )}
       </aside>
+
+      {/* Non-disruptive mobile bottom Opponent Chat & Voice dock (NO dark backdrop over the board!) */}
+      {isOnline && onlineGame && mobileMatchChatOpen && (
+        <div className="match-chat-dock" role="region" aria-label="Opponent chat and voice">
+          <MatchCommPanel
+            roomId={`chess:${onlineGame.id}`}
+            opponentName={
+              (onlineGame.white_id === session.user.id
+                ? onlineGame.black_name
+                : onlineGame.white_name) || 'Opponent'
+            }
+            session={session}
+            onCloseMobile={() => setMobileMatchChatOpen(false)}
+            onUnreadChange={setMatchUnread}
+            onVoiceStateChange={setMatchVoiceLive}
+          />
+        </div>
+      )}
 
       {pendingPromo && playerColor && (
         <div
