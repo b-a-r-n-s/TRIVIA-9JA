@@ -34,9 +34,19 @@ function squareToWorld(sq: string): [number, number] {
   return [f - 3.5, r - 3.5]
 }
 
+const COLLAR_RADIUS: Record<PieceType, number> = {
+  p: 0.365,
+  b: 0.385,
+  r: 0.395,
+  n: 0.395,
+  q: 0.415,
+  k: 0.435,
+}
+
 /**
  * Full-Viewport Playable 3D Marble/Wood Chessboard with custom per-user board themes,
- * premove highlights, smooth tap-vs-orbit gesture isolation, and castling animations.
+ * high-contrast pedestal collars, premove highlights, smooth tap-vs-orbit gesture isolation,
+ * and unmistakable raised 3D legal move beacons.
  */
 export function PlayableChess3D({
   fen,
@@ -47,6 +57,7 @@ export function PlayableChess3D({
   cameraPreset,
   selectedSq,
   legalTargets,
+  isPremoveMode = false,
   premove,
   lastMove,
   inCheckSq,
@@ -60,6 +71,7 @@ export function PlayableChess3D({
   cameraPreset: CameraPreset
   selectedSq: Square | null
   legalTargets: Map<Square, boolean>
+  isPremoveMode?: boolean
   premove?: { from: Square; to: Square } | null
   lastMove: { from: string; to: string } | null
   inCheckSq: Square | null
@@ -74,6 +86,7 @@ export function PlayableChess3D({
     overlayGroup: THREE.Group
     mats: ReturnType<typeof createThemeMaterials>
     geoms: ReturnType<typeof getPieceGeometries>
+    collarGeo: THREE.CylinderGeometry
     lite: boolean
     flipped: boolean
     targetAngle: number
@@ -103,7 +116,7 @@ export function PlayableChess3D({
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, lite ? 1.25 : 2))
     renderer.setSize(w, h)
     renderer.toneMapping = THREE.ACESFilmicToneMapping
-    renderer.toneMappingExposure = theme === 'dark' ? 1.22 : 1.05
+    renderer.toneMappingExposure = theme === 'dark' ? 1.26 : 1.08
     if (!lite) {
       renderer.shadowMap.enabled = true
       renderer.shadowMap.type = THREE.PCFSoftShadowMap
@@ -117,15 +130,15 @@ export function PlayableChess3D({
 
     scene.add(
       new THREE.HemisphereLight(
-        theme === 'dark' ? 0xdff5eb : 0xf8fafc,
-        theme === 'dark' ? 0x0b140f : 0xcbd5e1,
-        theme === 'dark' ? 0.58 : 0.95,
+        theme === 'dark' ? 0xe6f7ef : 0xf8fafc,
+        theme === 'dark' ? 0x0f1a14 : 0xcbd5e1,
+        theme === 'dark' ? 0.68 : 0.98,
       ),
     )
 
     const key = new THREE.DirectionalLight(
-      theme === 'dark' ? 0xffebbf : 0xffffff,
-      theme === 'dark' ? 2.15 : 1.9,
+      theme === 'dark' ? 0xffefd0 : 0xffffff,
+      theme === 'dark' ? 2.25 : 1.95,
     )
     key.position.set(6, 13, 7)
     if (!lite) {
@@ -141,9 +154,17 @@ export function PlayableChess3D({
     }
     scene.add(key)
 
+    // Warm front fill light so dark pieces always catch clean sculpted highlights from player angle
+    const frontFill = new THREE.DirectionalLight(
+      theme === 'dark' ? 0xdbeafe : 0xffffff,
+      theme === 'dark' ? 0.95 : 0.65,
+    )
+    frontFill.position.set(-4, 7, 10)
+    scene.add(frontFill)
+
     const rim = new THREE.DirectionalLight(
-      theme === 'dark' ? 0x20eb99 : 0x94a3b8,
-      theme === 'dark' ? 0.8 : 0.5,
+      theme === 'dark' ? 0x34f0a3 : 0x94a3b8,
+      theme === 'dark' ? 0.92 : 0.55,
     )
     rim.position.set(-8, 6, -7)
     scene.add(rim)
@@ -151,6 +172,7 @@ export function PlayableChess3D({
     const spec = resolveBoardTheme(boardTheme, theme)
     const mats = createThemeMaterials(theme, lite, boardTheme)
     const geoms = getPieceGeometries(lite)
+    const collarGeo = new THREE.CylinderGeometry(1, 1.05, 0.055, lite ? 16 : 28)
     const rimTex = createBoardRimTexture(theme, {
       frameHex: spec.frameHex,
       borderLineColor: spec.borderLineColor,
@@ -229,6 +251,7 @@ export function PlayableChess3D({
       overlayGroup,
       mats,
       geoms,
+      collarGeo,
       lite,
       flipped,
       targetAngle: flipped ? Math.PI : 0,
@@ -399,6 +422,13 @@ export function PlayableChess3D({
       renderer.domElement.removeEventListener('pointercancel', onPointerCancel)
       ro.disconnect()
 
+      overlayGroup.traverse(obj => {
+        if (obj instanceof THREE.Mesh) {
+          obj.geometry.dispose()
+          if (Array.isArray(obj.material)) obj.material.forEach(m => m.dispose())
+          else obj.material.dispose()
+        }
+      })
       envMap.dispose()
       rimTex.dispose()
       rimTopMat.dispose()
@@ -408,6 +438,7 @@ export function PlayableChess3D({
       frameGeo.dispose()
       trimGeo.dispose()
       sqGeo.dispose()
+      collarGeo.dispose()
       disposeThemeMaterials(mats)
       renderer.dispose()
       sceneStateRef.current = null
@@ -474,14 +505,15 @@ export function PlayableChess3D({
         const cell = board[r][c]
         if (!cell) continue
         const sq = `${FILES[c]}${RANKS[r]}`
+        const pieceType = cell.type as PieceType
         const mesh = new THREE.Mesh(
-          st.geoms[cell.type as PieceType],
+          st.geoms[pieceType],
           cell.color === 'w' ? st.mats.whitePiece : st.mats.blackPiece,
         )
         mesh.scale.setScalar(0.84)
         const targetPos = new THREE.Vector3(c - 3.5, 0.055, r - 3.5)
         mesh.position.copy(targetPos)
-        if (cell.type === 'n') {
+        if (pieceType === 'n') {
           mesh.rotation.y = cell.color === 'w' ? Math.PI / 2 : -Math.PI / 2
         }
         mesh.userData.square = sq
@@ -489,13 +521,25 @@ export function PlayableChess3D({
           mesh.castShadow = true
           mesh.receiveShadow = true
         }
+
+        // Contrasting base pedestal collar so pieces never blend into matching squares
+        const collarR = COLLAR_RADIUS[pieceType]
+        const collar = new THREE.Mesh(
+          st.collarGeo,
+          cell.color === 'w' ? st.mats.whiteCollar : st.mats.blackCollar,
+        )
+        collar.scale.set(collarR, 1, collarR)
+        collar.position.y = 0.022
+        collar.userData.square = sq
+        mesh.add(collar)
+
         st.pieceGroup.add(mesh)
         st.pieceMap.set(sq, mesh)
 
         if (lastMove && lastMove.to === sq && movedFromVec) {
           mesh.position.copy(movedFromVec)
           st.anims.push({ mesh, from: movedFromVec.clone(), to: targetPos.clone(), t: 0 })
-        } else if (castledRook && castledRook.toSq === sq && cell.type === 'r') {
+        } else if (castledRook && castledRook.toSq === sq && pieceType === 'r') {
           mesh.position.copy(castledRook.from)
           st.anims.push({ mesh, from: castledRook.from.clone(), to: targetPos.clone(), t: 0 })
         }
@@ -503,7 +547,7 @@ export function PlayableChess3D({
     }
   }, [fen, lastMove?.from, lastMove?.to, theme, boardTheme, tier])
 
-  // Sync square highlights, premove markers, & 3D legal move markers
+  // Sync square highlights, premove markers, & high-visibility raised 3D legal move markers
   useEffect(() => {
     const st = sceneStateRef.current
     if (!st) return
@@ -539,39 +583,103 @@ export function PlayableChess3D({
     }
 
     if (selectedSq) {
-      addPlate(selectedSq, 0x24d68c, 0.46, 0.058)
+      addPlate(selectedSq, isPremoveMode ? 0xf43f5e : 0x10b981, 0.48, 0.058)
       // Glowing halo ring beneath the levitating selected piece
       const [sx, sz] = squareToWorld(selectedSq)
       const halo = new THREE.Mesh(
-        new THREE.RingGeometry(0.28, 0.42, 28),
-        new THREE.MeshBasicMaterial({ color: 0x35f0a4, transparent: true, opacity: 0.78, depthWrite: false }),
+        new THREE.RingGeometry(0.28, 0.44, 28),
+        new THREE.MeshBasicMaterial({
+          color: isPremoveMode ? 0xfb7185 : 0x34f0a3,
+          transparent: true,
+          opacity: 0.92,
+          depthWrite: false,
+        }),
       )
       halo.rotation.x = -Math.PI / 2
-      halo.position.set(sx, 0.062, sz)
+      halo.position.set(sx, 0.064, sz)
       st.overlayGroup.add(halo)
     }
 
     if (inCheckSq) {
-      addPlate(inCheckSq, 0xe34b42, 0.68, 0.06)
+      addPlate(inCheckSq, 0xe34b42, 0.7, 0.06)
     }
+
+    const quietPlateColor = isPremoveMode ? 0xf43f5e : 0x10b981
+    const quietCapColor = isPremoveMode ? 0xfb7185 : 0x34d399
+    const capturePlateColor = isPremoveMode ? 0xf43f5e : 0xf59e0b
+    const captureRingColor = isPremoveMode ? 0xfb7185 : 0xfbbf24
 
     legalTargets.forEach((isCapture, sq) => {
       const [x, z] = squareToWorld(sq)
-      const geo = isCapture
-        ? new THREE.RingGeometry(0.32, 0.44, 28)
-        : new THREE.CircleGeometry(0.165, 24)
-      const mat = new THREE.MeshBasicMaterial({
-        color: isCapture ? 0xebb549 : 0x24d68c,
-        transparent: true,
-        opacity: 0.9,
-        depthWrite: false,
-      })
-      const marker = new THREE.Mesh(geo, mat)
-      marker.rotation.x = -Math.PI / 2
-      marker.position.set(x, 0.063, z)
-      st.overlayGroup.add(marker)
+      if (isCapture) {
+        // Bold square wash + dark-backed amber/rose target halo framing the capturable piece
+        addPlate(sq, capturePlateColor, 0.34, 0.059)
+
+        const backing = new THREE.Mesh(
+          new THREE.RingGeometry(0.32, 0.49, 32),
+          new THREE.MeshBasicMaterial({
+            color: 0x091015,
+            transparent: true,
+            opacity: 0.78,
+            depthWrite: false,
+          }),
+        )
+        backing.rotation.x = -Math.PI / 2
+        backing.position.set(x, 0.068, z)
+        st.overlayGroup.add(backing)
+
+        const ring = new THREE.Mesh(
+          new THREE.RingGeometry(0.35, 0.465, 32),
+          new THREE.MeshBasicMaterial({
+            color: captureRingColor,
+            transparent: true,
+            opacity: 0.98,
+            depthWrite: false,
+          }),
+        )
+        ring.rotation.x = -Math.PI / 2
+        ring.position.set(x, 0.076, z)
+        st.overlayGroup.add(ring)
+      } else {
+        // Soft square wash + unmistakable raised 3D emerald/rose beacon puck
+        addPlate(sq, quietPlateColor, 0.24, 0.059)
+
+        const puckRim = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.225, 0.25, 0.036, 24),
+          new THREE.MeshBasicMaterial({
+            color: 0x08130e,
+            transparent: true,
+            opacity: 0.85,
+          }),
+        )
+        puckRim.position.set(x, 0.072, z)
+        st.overlayGroup.add(puckRim)
+
+        const puckCap = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.165, 0.178, 0.056, 24),
+          new THREE.MeshBasicMaterial({
+            color: quietCapColor,
+            transparent: true,
+            opacity: 0.98,
+          }),
+        )
+        puckCap.position.set(x, 0.088, z)
+        st.overlayGroup.add(puckCap)
+      }
     })
-  }, [selectedSq, legalTargets, premove?.from, premove?.to, lastMove?.from, lastMove?.to, inCheckSq, theme, boardTheme, tier])
+  }, [
+    selectedSq,
+    legalTargets,
+    isPremoveMode,
+    premove?.from,
+    premove?.to,
+    lastMove?.from,
+    lastMove?.to,
+    inCheckSq,
+    theme,
+    boardTheme,
+    tier,
+  ])
 
   return (
     <div className="chess-fullscreen-3d">

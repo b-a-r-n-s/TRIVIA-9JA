@@ -15,6 +15,16 @@ export function supportsWebGL(): boolean {
   }
 }
 
+export function preferred3dTier(): RenderTier {
+  if (!supportsWebGL()) return 'css'
+  const nav = navigator as Navigator & { deviceMemory?: number }
+  const cores = nav.hardwareConcurrency || 4
+  const mem = nav.deviceMemory || 4
+  const isSmallMobile = window.innerWidth < 768
+  if (isSmallMobile || cores <= 4 || mem <= 4) return 'lite'
+  return 'high'
+}
+
 export function detectOptimalTier(): RenderTier {
   if (typeof window === 'undefined') return 'css'
 
@@ -25,16 +35,7 @@ export function detectOptimalTier(): RenderTier {
   }
 
   if (!supportsWebGL()) return 'css'
-  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return 'css'
-
-  const nav = navigator as Navigator & { deviceMemory?: number }
-  const cores = nav.hardwareConcurrency || 4
-  const mem = nav.deviceMemory || 4
-  const isSmallMobile = window.innerWidth < 640
-
-  if (cores <= 2 || mem <= 2) return 'css'
-  if (isSmallMobile || cores <= 4 || mem <= 4) return 'lite'
-  return 'high'
+  return preferred3dTier()
 }
 
 export function saveRenderTier(tier: RenderTier): void {
@@ -43,8 +44,10 @@ export function saveRenderTier(tier: RenderTier): void {
   }
 }
 
-export function nextRenderTier(current: RenderTier): RenderTier {
-  if (current === 'high') return 'lite'
-  if (current === 'lite') return 'css'
-  return supportsWebGL() ? 'high' : 'css'
+/** Clean 2-state toggle: 3D (auto-tuned high/lite for device) <-> 2D */
+export function toggle2d3d(current: RenderTier): RenderTier {
+  if (current === 'css') {
+    return preferred3dTier()
+  }
+  return 'css'
 }

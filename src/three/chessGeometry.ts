@@ -227,6 +227,8 @@ export function getPieceGeometries(lite = false): PieceGeometrySet {
 export type ThemeMaterials = {
   whitePiece: THREE.MeshStandardMaterial
   blackPiece: THREE.MeshStandardMaterial
+  whiteCollar: THREE.MeshStandardMaterial
+  blackCollar: THREE.MeshStandardMaterial
   lightSquare: THREE.MeshStandardMaterial
   darkSquare: THREE.MeshStandardMaterial
   boardFrame: THREE.MeshStandardMaterial
@@ -244,11 +246,11 @@ export function createThemeMaterials(
   const lightTex =
     spec.textureKind === 'wood'
       ? createWoodTexture(spec.lightHex, spec.lightVein, 11)
-      : createMarbleTexture(spec.lightHex, spec.lightVein, 'rgba(255,255,255,0.22)', 3)
+      : createMarbleTexture(spec.lightHex, spec.lightVein, 'rgba(255,255,255,0.18)', 3)
   const darkTex =
     spec.textureKind === 'wood'
       ? createWoodTexture(spec.darkHex, spec.darkVein, 23)
-      : createMarbleTexture(spec.darkHex, spec.darkVein, 'rgba(255,255,255,0.06)', 7)
+      : createMarbleTexture(spec.darkHex, spec.darkVein, 'rgba(255,255,255,0.08)', 7)
 
   const crystalMat =
     theme === 'dark'
@@ -303,25 +305,37 @@ export function createThemeMaterials(
       color: spec.whitePiece,
       metalness: spec.whitePieceMetal,
       roughness: spec.whitePieceRough,
-      envMapIntensity: 1.35,
+      envMapIntensity: 1.45,
     }),
     blackPiece: new THREE.MeshStandardMaterial({
       color: spec.blackPiece,
       metalness: spec.blackPieceMetal,
       roughness: spec.blackPieceRough,
-      envMapIntensity: 1.5,
+      envMapIntensity: 1.65,
+    }),
+    whiteCollar: new THREE.MeshStandardMaterial({
+      color: spec.whiteCollar,
+      metalness: 0.28,
+      roughness: 0.36,
+      envMapIntensity: 0.9,
+    }),
+    blackCollar: new THREE.MeshStandardMaterial({
+      color: spec.blackCollar,
+      metalness: 0.58,
+      roughness: 0.24,
+      envMapIntensity: 1.3,
     }),
     lightSquare: new THREE.MeshStandardMaterial({
       map: lightTex,
-      metalness: spec.textureKind === 'wood' ? 0.04 : 0.06,
-      roughness: spec.textureKind === 'wood' ? 0.36 : 0.3,
-      envMapIntensity: 0.9,
+      metalness: 0.02,
+      roughness: spec.textureKind === 'wood' ? 0.48 : 0.44,
+      envMapIntensity: 0.6,
     }),
     darkSquare: new THREE.MeshStandardMaterial({
       map: darkTex,
-      metalness: spec.textureKind === 'wood' ? 0.06 : 0.18,
-      roughness: spec.textureKind === 'wood' ? 0.34 : 0.26,
-      envMapIntensity: 1.08,
+      metalness: spec.textureKind === 'wood' ? 0.04 : 0.08,
+      roughness: spec.textureKind === 'wood' ? 0.46 : 0.42,
+      envMapIntensity: 0.72,
     }),
     boardFrame: new THREE.MeshStandardMaterial({
       color: spec.frameColor,
@@ -343,6 +357,8 @@ export function createThemeMaterials(
 export function disposeThemeMaterials(mats: ThemeMaterials) {
   mats.whitePiece.dispose()
   mats.blackPiece.dispose()
+  mats.whiteCollar.dispose()
+  mats.blackCollar.dispose()
   mats.lightSquare.dispose()
   mats.darkSquare.dispose()
   mats.boardFrame.dispose()

@@ -56,9 +56,9 @@ export function ChessPieceSvg({
   color: 'w' | 'b'
   className?: string
 }) {
-  const fill = color === 'w' ? '#fbf8f1' : '#1b201d'
-  const stroke = color === 'w' ? '#1c2420' : '#f0eadb'
-  const detailStroke = color === 'w' ? '#1c2420' : '#d9d1bf'
+  const fill = color === 'w' ? '#ffffff' : '#14181c'
+  const stroke = color === 'w' ? '#141a1f' : '#eef2f6'
+  const detailStroke = color === 'w' ? '#1f2933' : '#dce3eb'
 
   const pieces: Record<string, ReactNode> = {
     p: (

@@ -46,7 +46,7 @@ import {
 } from '../lib/chessVoice'
 import { getActiveVoiceSession, subscribeP2pEvents } from '../lib/webrtcVoice'
 import { sfx } from '../lib/sound'
-import type { RenderTier } from '../three/deviceTier'
+import { preferred3dTier, supportsWebGL, type RenderTier } from '../three/deviceTier'
 import type { CameraPreset } from '../three/PlayableChess3D'
 import { ErrorBoundary3D } from '../three/ErrorBoundary3D'
 import { ChessPieceSvg, renderAvatar } from './ChessPieces'
@@ -135,7 +135,10 @@ export function ChessBoard({
   const isOnline = Boolean(initialOnlineGame)
   const [onlineGame, setOnlineGame] = useState<ChessGameRecord | null>(initialOnlineGame || null)
 
-  const [boardView, setBoardView] = useState<'3d' | '2d'>(() => (tier === 'css' ? '2d' : '3d'))
+  const canRender3d = useMemo(() => supportsWebGL(), [])
+  const [boardView, setBoardView] = useState<'3d' | '2d'>(() =>
+    tier !== 'css' && canRender3d ? '3d' : '2d',
+  )
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('iso')
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false)
   const [showThemePicker, setShowThemePicker] = useState(false)
@@ -222,8 +225,8 @@ export function ChessBoard({
   }, [])
 
   useEffect(() => {
-    if (tier === 'css' && boardView === '3d') setBoardView('2d')
-  }, [tier, boardView])
+    setBoardView(tier !== 'css' && canRender3d ? '3d' : '2d')
+  }, [tier, canRender3d])
 
   useEffect(() => {
     if (moveListRef.current) {
@@ -931,7 +934,12 @@ export function ChessBoard({
         : onlineGame.elo_delta_black
       : 0
 
-  const is3dActive = boardView === '3d' && tier !== 'css'
+  const is3dActive = boardView === '3d' && canRender3d
+  const effective3dTier: RenderTier = tier === 'css' ? preferred3dTier() : tier
+  const cycleCameraPreset = () => {
+    setCameraPreset(prev => (prev === 'iso' ? 'cinematic' : prev === 'cinematic' ? 'top' : 'iso'))
+  }
+  const cameraLabel = cameraPreset === 'iso' ? 'ISO' : cameraPreset === 'cinematic' ? 'LOW' : 'TOP'
 
   const board2dStyle = {
     '--sq-light': resolvedBoard.sqLight,
@@ -977,11 +985,12 @@ export function ChessBoard({
               fen={currentFen}
               theme={theme}
               boardTheme={boardTheme}
-              tier={tier}
+              tier={effective3dTier}
               flipped={flipped}
               cameraPreset={cameraPreset}
               selectedSq={selectedSq}
               legalTargets={legalTargets}
+              isPremoveMode={canPremove}
               premove={premove}
               lastMove={lastMove}
               inCheckSq={inCheckKingSq}
@@ -991,7 +1000,10 @@ export function ChessBoard({
         </ErrorBoundary3D>
       ) : (
         <div className="chess-2d-center">
-          <div className="chess-board-wrap chess-2d-sized" style={board2dStyle}>
+          <div
+            className={`chess-board-wrap chess-2d-sized ${canPremove ? 'premove-mode' : ''}`}
+            style={board2dStyle}
+          >
             <div className="chess-board-grid" role="grid" aria-label="2D Tactical Chessboard">
               {displayRanks.map((rank, rIdx) =>
                 displayFiles.map((file, fIdx) => {
@@ -1050,8 +1062,9 @@ export function ChessBoard({
       {/* FLOATING HUD: Top-Left Back + Opponent Clock */}
       <div className="hud-top-left">
         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-          <button type="button" className="hud-pill-btn" onClick={onExit}>
-            <ArrowLeft size={15} /> Lobby
+          <button type="button" className="hud-pill-btn" onClick={onExit} aria-label="Back to Lobby">
+            <ArrowLeft size={15} />
+            <span className="hud-label-sm">Lobby</span>
           </button>
 
           {onOpenComm && (
@@ -1062,7 +1075,7 @@ export function ChessBoard({
               aria-label="Open match chat and voice"
             >
               <MessageSquare size={14} />
-              <span>Chat</span>
+              <span className="hud-label-sm">Chat</span>
               {unreadComm > 0 && <span className="badge-dot">{unreadComm}</span>}
             </button>
           )}
@@ -1151,51 +1164,39 @@ export function ChessBoard({
         </button>
       </div>
 
-      {/* FLOATING HUD: Top-Right Camera Presets, Board Design Picker & Flip */}
+      {/* FLOATING HUD: Top-Right 3D/2D Toggle, Camera Angle, Board Design Picker & Flip */}
       <div className="hud-top-right">
-        <div className="view-mode-switch" role="group" aria-label="Camera angle">
-          {tier !== 'css' && (
-            <>
-              <button
-                type="button"
-                className={`view-mode-btn ${is3dActive && cameraPreset === 'iso' ? 'active' : ''}`}
-                onClick={() => {
-                  setBoardView('3d')
-                  setCameraPreset('iso')
-                }}
-              >
-                <Camera size={12} /> ISO
-              </button>
-              <button
-                type="button"
-                className={`view-mode-btn ${is3dActive && cameraPreset === 'cinematic' ? 'active' : ''}`}
-                onClick={() => {
-                  setBoardView('3d')
-                  setCameraPreset('cinematic')
-                }}
-              >
-                LOW
-              </button>
-              <button
-                type="button"
-                className={`view-mode-btn ${is3dActive && cameraPreset === 'top' ? 'active' : ''}`}
-                onClick={() => {
-                  setBoardView('3d')
-                  setCameraPreset('top')
-                }}
-              >
-                TOP
-              </button>
-            </>
-          )}
+        {canRender3d && (
+          <div className="view-mode-switch" role="group" aria-label="Board view mode">
+            <button
+              type="button"
+              className={`view-mode-btn ${is3dActive ? 'active' : ''}`}
+              onClick={() => setBoardView('3d')}
+            >
+              3D
+            </button>
+            <button
+              type="button"
+              className={`view-mode-btn ${!is3dActive ? 'active' : ''}`}
+              onClick={() => setBoardView('2d')}
+            >
+              <Grid2x2 size={12} /> 2D
+            </button>
+          </div>
+        )}
+
+        {is3dActive && (
           <button
             type="button"
-            className={`view-mode-btn ${!is3dActive ? 'active' : ''}`}
-            onClick={() => setBoardView('2d')}
+            className="hud-pill-btn"
+            onClick={cycleCameraPreset}
+            title="Cycle 3D camera angle (ISO / LOW / TOP)"
+            aria-label={`Camera angle: ${cameraLabel}`}
           >
-            <Grid2x2 size={12} /> 2D
+            <Camera size={13} />
+            <span>{cameraLabel}</span>
           </button>
-        </div>
+        )}
 
         <button
           type="button"

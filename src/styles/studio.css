@@ -254,6 +254,12 @@ textarea:focus-visible {
   border-color: var(--border-strong);
 }
 
+.tier-pill.active-3d {
+  color: var(--emerald-hi);
+  border-color: rgba(16, 185, 129, 0.42);
+  background: rgba(16, 185, 129, 0.12);
+}
+
 .coin-pill {
   display: inline-flex;
   align-items: center;
@@ -1982,30 +1988,53 @@ textarea:focus-visible {
 }
 
 .chess-piece-svg {
-  width: 84%;
-  height: 84%;
+  width: 85%;
+  height: 85%;
   position: relative;
   z-index: 2;
   pointer-events: none;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.42));
 }
 
 .legal-dot {
-  width: 28%;
-  height: 28%;
+  width: 34%;
+  height: 34%;
   border-radius: 50%;
-  background: rgba(12, 16, 14, 0.3);
+  background: radial-gradient(circle, #5ef7b8 0%, #10b981 74%, #047857 100%);
+  box-shadow:
+    0 0 0 3px rgba(7, 16, 12, 0.56),
+    0 2px 10px rgba(16, 185, 129, 0.65);
   position: relative;
   z-index: 3;
   pointer-events: none;
+}
+
+.chess-board-wrap.premove-mode .legal-dot {
+  background: radial-gradient(circle, #fda4af 0%, #f43f5e 76%, #be123c 100%);
+  box-shadow:
+    0 0 0 3px rgba(24, 6, 12, 0.58),
+    0 2px 10px rgba(244, 63, 94, 0.65);
 }
 
 .legal-capture-ring {
   position: absolute;
-  inset: 6%;
+  inset: 4%;
   border-radius: 50%;
-  border: 4px solid rgba(12, 16, 14, 0.36);
+  border: 5px solid #fbbf24;
+  box-shadow:
+    inset 0 0 0 2px rgba(8, 12, 16, 0.55),
+    0 0 0 2px rgba(8, 12, 16, 0.5),
+    0 0 12px rgba(245, 158, 11, 0.68);
   z-index: 3;
   pointer-events: none;
+}
+
+.chess-board-wrap.premove-mode .legal-capture-ring {
+  border-color: #fb7185;
+  box-shadow:
+    inset 0 0 0 2px rgba(20, 6, 12, 0.55),
+    0 0 0 2px rgba(20, 6, 12, 0.5),
+    0 0 12px rgba(244, 63, 94, 0.68);
 }
 
 .coord-rank {
@@ -2590,44 +2619,48 @@ textarea:focus-visible {
 
 @media (max-width: 480px) {
   .brand-text {
-    font-size: 15px;
+    font-size: 13.5px;
   }
 
   .brand-prism {
-    width: 22px;
-    height: 22px;
+    width: 20px;
+    height: 20px;
   }
 
   .header-utils {
-    gap: 5px;
+    gap: 4px;
   }
 
   .tier-pill {
-    height: 30px;
-    padding: 0 8px;
+    height: 28px;
+    padding: 0 7px;
     font-size: 10px;
   }
 
   .coin-pill {
-    height: 30px;
-    padding: 0 9px;
-    font-size: 11px;
-    gap: 5px;
+    height: 28px;
+    padding: 0 7px;
+    font-size: 10.5px;
+    gap: 4px;
   }
 
   .icon-btn {
-    width: 30px;
-    height: 30px;
+    width: 28px;
+    height: 28px;
   }
 
   .profile-chip {
-    width: 30px;
-    height: 30px;
+    width: 28px;
+    height: 28px;
   }
 
   .profile-chip .avatar-circle {
     width: 100%;
     height: 100%;
+  }
+
+  .hud-label-sm {
+    display: none;
   }
 
   .hud-top-left {
@@ -2636,16 +2669,17 @@ textarea:focus-visible {
 
   .hud-top-right {
     top: 64px;
+    gap: 5px;
   }
 
   .hud-pill-btn {
     height: 32px;
-    padding: 0 10px;
-    font-size: 12px;
+    padding: 0 9px;
+    font-size: 11.5px;
   }
 
   .view-mode-btn {
-    padding: 4px 7px;
+    padding: 4px 6px;
     font-size: 11px;
   }
 
@@ -3242,8 +3276,10 @@ textarea:focus-visible {
 }
 
 .voice-mini-select {
+  width: 100%;
+  min-width: 0;
   height: 30px;
-  padding: 0 8px;
+  padding: 0 6px;
   border-radius: 9px;
   border: 1px solid var(--border);
   background: var(--bg-subtle);
@@ -3251,6 +3287,8 @@ textarea:focus-visible {
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .voice-mini-select option {
