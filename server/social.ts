@@ -169,6 +169,11 @@ export async function handleRtcAction(
   const action = body.action
 
   if (action === 'join') {
+    const preMaxRes = await query<{ max_id: number }>(
+      `SELECT COALESCE(MAX(id), 0)::int AS max_id FROM rtc_signals WHERE room_id = $1`,
+      [roomId],
+    )
+    const preJoinMaxId = preMaxRes.rows[0]?.max_id ?? 0
     await query(
       `INSERT INTO voice_participants (room_id, user_id, muted, joined_at, last_ping_at)
        VALUES ($1, $2, $3, now(), now())
@@ -176,13 +181,12 @@ export async function handleRtcAction(
        DO UPDATE SET muted = $3, last_ping_at = now()`,
       [roomId, session.user.id, Boolean(body.muted)],
     )
-    const sig = await query<{ id: number }>(
+    await query(
       `INSERT INTO rtc_signals (room_id, sender_id, target_id, kind, payload)
-       VALUES ($1, $2, NULL, 'join', '{}'::jsonb)
-       RETURNING id::int AS id`,
+       VALUES ($1, $2, NULL, 'join', '{}'::jsonb)`,
       [roomId, session.user.id],
     )
-    const state = await pollRtcSignals(session, roomId, sig.rows[0]?.id ?? 0, true)
+    const state = await pollRtcSignals(session, roomId, preJoinMaxId, true)
     return { ok: true, ...state }
   }
 

@@ -59,6 +59,7 @@ export function PlayableChess3D({
   legalTargets,
   isPremoveMode = false,
   premove,
+  premoves,
   lastMove,
   inCheckSq,
   onSquareClick,
@@ -73,6 +74,7 @@ export function PlayableChess3D({
   legalTargets: Map<Square, boolean>
   isPremoveMode?: boolean
   premove?: { from: Square; to: Square } | null
+  premoves?: Array<{ from: Square; to: Square }>
   lastMove: { from: string; to: string } | null
   inCheckSq: Square | null
   onSquareClick: (sq: Square) => void
@@ -577,21 +579,22 @@ export function PlayableChess3D({
       addPlate(lastMove.to, 0xe0b052, 0.44, 0.055)
     }
 
-    if (premove) {
-      addPlate(premove.from, 0xe11d48, 0.42, 0.057)
-      addPlate(premove.to, 0xf43f5e, 0.54, 0.057)
+    const allPremoves = premoves && premoves.length > 0 ? premoves : premove ? [premove] : []
+    for (const pm of allPremoves) {
+      addPlate(pm.from, 0xe11d48, 0.42, 0.057)
+      addPlate(pm.to, 0xf43f5e, 0.54, 0.057)
     }
 
     if (selectedSq) {
-      addPlate(selectedSq, isPremoveMode ? 0xf43f5e : 0x10b981, 0.48, 0.058)
-      // Glowing halo ring beneath the levitating selected piece
+      addPlate(selectedSq, isPremoveMode ? 0xf43f5e : 0x10b981, 0.4, 0.058)
+      // Subtle ring beneath the levitating selected piece
       const [sx, sz] = squareToWorld(selectedSq)
       const halo = new THREE.Mesh(
-        new THREE.RingGeometry(0.28, 0.44, 28),
+        new THREE.RingGeometry(0.32, 0.42, 28),
         new THREE.MeshBasicMaterial({
           color: isPremoveMode ? 0xfb7185 : 0x34f0a3,
           transparent: true,
-          opacity: 0.92,
+          opacity: 0.85,
           depthWrite: false,
         }),
       )
@@ -604,67 +607,67 @@ export function PlayableChess3D({
       addPlate(inCheckSq, 0xe34b42, 0.7, 0.06)
     }
 
-    const quietPlateColor = isPremoveMode ? 0xf43f5e : 0x10b981
-    const quietCapColor = isPremoveMode ? 0xfb7185 : 0x34d399
-    const capturePlateColor = isPremoveMode ? 0xf43f5e : 0xf59e0b
-    const captureRingColor = isPremoveMode ? 0xfb7185 : 0xfbbf24
+    const quietFillColor = isPremoveMode ? 0xffe4e6 : 0xffffff
+    const quietOutlineColor = isPremoveMode ? 0x881337 : 0x0a0d12
+    const captureFillColor = isPremoveMode ? 0xfda4af : 0xffffff
+    const captureOutlineColor = isPremoveMode ? 0x881337 : 0x0a0d12
 
     legalTargets.forEach((isCapture, sq) => {
       const [x, z] = squareToWorld(sq)
       if (isCapture) {
-        // Bold square wash + dark-backed amber/rose target halo framing the capturable piece
-        addPlate(sq, capturePlateColor, 0.34, 0.059)
-
+        // Sleek hollow white capture ring with thin dark outline (no heavy square wash)
         const backing = new THREE.Mesh(
-          new THREE.RingGeometry(0.32, 0.49, 32),
+          new THREE.RingGeometry(0.348, 0.442, 28),
           new THREE.MeshBasicMaterial({
-            color: 0x091015,
+            color: captureOutlineColor,
             transparent: true,
-            opacity: 0.78,
+            opacity: 0.92,
             depthWrite: false,
           }),
         )
         backing.rotation.x = -Math.PI / 2
-        backing.position.set(x, 0.068, z)
+        backing.position.set(x, 0.066, z)
         st.overlayGroup.add(backing)
 
         const ring = new THREE.Mesh(
-          new THREE.RingGeometry(0.35, 0.465, 32),
+          new THREE.RingGeometry(0.365, 0.425, 28),
           new THREE.MeshBasicMaterial({
-            color: captureRingColor,
+            color: captureFillColor,
             transparent: true,
             opacity: 0.98,
             depthWrite: false,
           }),
         )
         ring.rotation.x = -Math.PI / 2
-        ring.position.set(x, 0.076, z)
+        ring.position.set(x, 0.07, z)
         st.overlayGroup.add(ring)
       } else {
-        // Soft square wash + unmistakable raised 3D emerald/rose beacon puck
-        addPlate(sq, quietPlateColor, 0.24, 0.059)
-
-        const puckRim = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.225, 0.25, 0.036, 24),
+        // Small, crisp flat white circle with sharp black outline (no oversized puck, no wash)
+        const outline = new THREE.Mesh(
+          new THREE.RingGeometry(0.112, 0.152, 24),
           new THREE.MeshBasicMaterial({
-            color: 0x08130e,
+            color: quietOutlineColor,
             transparent: true,
-            opacity: 0.85,
+            opacity: 0.95,
+            depthWrite: false,
           }),
         )
-        puckRim.position.set(x, 0.072, z)
-        st.overlayGroup.add(puckRim)
+        outline.rotation.x = -Math.PI / 2
+        outline.position.set(x, 0.066, z)
+        st.overlayGroup.add(outline)
 
-        const puckCap = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.165, 0.178, 0.056, 24),
+        const dot = new THREE.Mesh(
+          new THREE.CircleGeometry(0.115, 24),
           new THREE.MeshBasicMaterial({
-            color: quietCapColor,
+            color: quietFillColor,
             transparent: true,
             opacity: 0.98,
+            depthWrite: false,
           }),
         )
-        puckCap.position.set(x, 0.088, z)
-        st.overlayGroup.add(puckCap)
+        dot.rotation.x = -Math.PI / 2
+        dot.position.set(x, 0.068, z)
+        st.overlayGroup.add(dot)
       }
     })
   }, [
@@ -673,6 +676,7 @@ export function PlayableChess3D({
     isPremoveMode,
     premove?.from,
     premove?.to,
+    premoves,
     lastMove?.from,
     lastMove?.to,
     inCheckSq,

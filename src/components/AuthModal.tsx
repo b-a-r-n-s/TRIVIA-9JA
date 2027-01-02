@@ -5,17 +5,19 @@ import { api, type SessionBundle } from '../lib/api'
 export function AuthModal({
   initialMode = 'register',
   currentName,
+  isGuest = false,
   onClose,
   onAuthenticated,
 }: {
   initialMode?: 'register' | 'login'
   currentName?: string
+  isGuest?: boolean
   onClose: () => void
   onAuthenticated: (bundle: SessionBundle) => void
 }) {
   const [mode, setMode] = useState<'register' | 'login' | 'reset'>(initialMode)
   const [displayName, setDisplayName] = useState(
-    currentName && !currentName.startsWith('Naija') ? currentName : '',
+    !isGuest && currentName ? currentName : '',
   )
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
