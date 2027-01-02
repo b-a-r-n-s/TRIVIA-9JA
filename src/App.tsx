@@ -2,7 +2,13 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Brain, Compass, Crown, MessageSquare, Moon, Sun, Trophy, Volume2, VolumeX } from 'lucide-react'
 import { api, type ActivePlayer, type BoardThemeId, type SessionBundle, type TriviaMode } from './lib/api'
 import { isSoundEnabled, setSoundEnabled, sfx } from './lib/sound'
-import { detectOptimalTier, type RenderTier } from './three/deviceTier'
+import {
+  detectOptimalTier,
+  saveRenderTier,
+  supportsWebGL,
+  toggle2d3d,
+  type RenderTier,
+} from './three/deviceTier'
 import { ErrorBoundary3D } from './three/ErrorBoundary3D'
 import { ArenaHome } from './components/ArenaHome'
 import { TriviaHub } from './components/TriviaHub'
@@ -82,7 +88,8 @@ export default function App() {
   const [boardTheme, setBoardTheme] = useState<BoardThemeId>(
     () => (localStorage.getItem('trivia9ja.boardTheme') as BoardThemeId) || 'auto',
   )
-  const [renderTier] = useState<RenderTier>(() => detectOptimalTier())
+  const [renderTier, setRenderTier] = useState<RenderTier>(() => detectOptimalTier())
+  const [canUse3d] = useState(() => supportsWebGL())
   const [soundOn, setSoundOn] = useState(() => isSoundEnabled())
   const [section, setSection] = useState<NavSection>('arena')
   const [triviaView, setTriviaView] = useState<ActiveTriviaView>({ kind: 'hub' })
@@ -444,6 +451,23 @@ export default function App() {
           </nav>
 
           <div className="header-utils">
+            {canUse3d && (
+              <button
+                type="button"
+                className={`tier-pill ${renderTier !== 'css' ? 'active-3d' : ''}`}
+                onClick={() => {
+                  const next = toggle2d3d(renderTier)
+                  setRenderTier(next)
+                  saveRenderTier(next)
+                  sfx.click()
+                }}
+                title={renderTier === 'css' ? 'Switch to 3D view' : 'Switch to 2D view'}
+                aria-label={renderTier === 'css' ? 'Switch to 3D view' : 'Switch to 2D view'}
+              >
+                {renderTier === 'css' ? '2D' : '3D'}
+              </button>
+            )}
+
             <div className="coin-pill" title="Coins balance">
               <span className="coin-dot" aria-hidden="true" />
               {session.progress.coins}
