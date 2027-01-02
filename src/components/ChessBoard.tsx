@@ -3,14 +3,15 @@ import { Chess, type Square } from 'chess.js'
 import QRCode from 'qrcode'
 import {
   ArrowLeft,
+  AudioLines,
   Camera,
   Check,
   Copy,
   Flag,
   Grid2x2,
   Handshake,
+  Headset,
   List,
-  MessageSquare,
   Mic,
   Palette,
   RefreshCw,
@@ -156,7 +157,19 @@ export function ChessBoard({
   const [displayBlackMs, setDisplayBlackMs] = useState(initialOnlineGame?.live_black_time_ms ?? 180_000)
 
   const [selectedSq, setSelectedSq] = useState<Square | null>(null)
-  const [premove, setPremove] = useState<{ from: Square; to: Square } | null>(null)
+  const [premoveQueue, setPremoveQueue] = useState<Array<{ from: Square; to: Square }>>([])
+  const [dragState, setDragState] = useState<{
+    from: Square
+    piece: { type: string; color: 'w' | 'b' }
+    startX: number
+    startY: number
+    x: number
+    y: number
+    active: boolean
+  } | null>(null)
+  const dragRef = useRef(dragState)
+  dragRef.current = dragState
+  const suppressClickSqRef = useRef<Square | null>(null)
   const [pendingPromo, setPendingPromo] = useState<{ from: Square; to: Square } | null>(null)
   const [flipped, setFlipped] = useState(() => {
     if (initialOnlineGame) return initialOnlineGame.black_id === session.user.id
@@ -410,11 +423,21 @@ export function ChessBoard({
     return map
   }, [chess, selectedSq, isMyTurn, canPremove, playerColor])
 
+  const queuePremove = useCallback((from: Square, to: Square) => {
+    setPremoveQueue(prev => {
+      const last = prev[prev.length - 1]
+      if (last && last.from === from && last.to === to) return prev
+      return [...prev, { from, to }].slice(-3)
+    })
+    setSelectedSq(null)
+    sfx.click()
+  }, [])
+
   const executeMove = useCallback(
-    async (from: Square, to: Square, promotion?: 'q' | 'r' | 'b' | 'n') => {
+    async (from: Square, to: Square, promotion?: 'q' | 'r' | 'b' | 'n', fromPremove = false) => {
       setSelectedSq(null)
       setPendingPromo(null)
-      setPremove(null)
+      if (!fromPremove) setPremoveQueue([])
       setError(null)
 
       if (!isOnline) {
@@ -521,69 +544,89 @@ export function ChessBoard({
     [aiConfig, busyMove, isOnline, localFen, localMoves, onSessionRefresh, onlineGame],
   )
 
-  // Auto-fire queued premove the exact millisecond our turn arrives!
+  // Auto-fire queued premove the exact millisecond our turn arrives (Chess.com semantics)!
   useEffect(() => {
-    if (!isMyTurn || !premove || busyMove) return
-    const queued = premove
-    setPremove(null)
+    if (!isMyTurn || premoveQueue.length === 0 || busyMove) return
+    const [nextPm, ...rest] = premoveQueue
 
-    const legalFrom = chess.moves({ square: queued.from, verbose: true })
-    const match = legalFrom.find(m => m.to === queued.to)
-    if (!match) return
+    const legalFrom = chess.moves({ square: nextPm.from, verbose: true })
+    const match = legalFrom.find(m => m.to === nextPm.to)
+    if (!match) {
+      // Opponent's move invalidated the queued premove — clear entire queue cleanly
+      setPremoveQueue([])
+      return
+    }
 
+    setPremoveQueue(rest)
     const promo = match.promotion ? 'q' : undefined
-    void executeMove(queued.from, queued.to, promo)
-  }, [isMyTurn, premove, busyMove, chess, executeMove])
+    void executeMove(nextPm.from, nextPm.to, promo, true)
+  }, [isMyTurn, premoveQueue, busyMove, chess, executeMove])
+
+  // Clear premove queue on Escape
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelectedSq(null)
+        setPremoveQueue([])
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
+  const resolveCastlePremoveTarget = useCallback(
+    (fromSq: Square, toSq: Square): Square | null => {
+      if (!playerColor) return null
+      const sel = chess.get(fromSq)
+      const target = chess.get(toSq)
+      if (!sel || sel.type !== 'k' || sel.color !== playerColor) return null
+      if (!target || target.type !== 'r' || target.color !== playerColor) return null
+      if (playerColor === 'w' && fromSq === 'e1') {
+        return toSq === 'h1' ? 'g1' : toSq === 'a1' ? 'c1' : null
+      }
+      if (playerColor === 'b' && fromSq === 'e8') {
+        return toSq === 'h8' ? 'g8' : toSq === 'a8' ? 'c8' : null
+      }
+      return null
+    },
+    [chess, playerColor],
+  )
 
   const handleSquareClick = useCallback(
     (sq: Square) => {
-      if (busyMove || isGameOver || isWaiting) return
+      if (suppressClickSqRef.current === sq) {
+        suppressClickSqRef.current = null
+        return
+      }
+      if (isGameOver || isWaiting) return
       const piece = chess.get(sq)
 
-      // Premove queueing while waiting for opponent
+      // Premove queueing while waiting for opponent OR AI — intentionally BEFORE busyMove guard
       if (canPremove && playerColor) {
-        if (selectedSq && legalTargets.has(sq)) {
-          setPremove({ from: selectedSq, to: sq })
-          setSelectedSq(null)
-          sfx.click()
-          return
-        }
         // Allow castling premove by clicking your own Rook while King is selected
-        if (selectedSq && piece && piece.color === playerColor && piece.type === 'r') {
-          const sel = chess.get(selectedSq)
-          if (sel?.type === 'k' && sel.color === playerColor) {
-            const targetCastle: Square | null =
-              playerColor === 'w' && selectedSq === 'e1'
-                ? sq === 'h1'
-                  ? 'g1'
-                  : sq === 'a1'
-                    ? 'c1'
-                    : null
-                : playerColor === 'b' && selectedSq === 'e8'
-                  ? sq === 'h8'
-                    ? 'g8'
-                    : sq === 'a8'
-                      ? 'c8'
-                      : null
-                  : null
-            if (targetCastle) {
-              setPremove({ from: selectedSq, to: targetCastle })
-              setSelectedSq(null)
-              sfx.click()
-              return
-            }
+        if (selectedSq) {
+          const castleTarget = resolveCastlePremoveTarget(selectedSq, sq)
+          if (castleTarget) {
+            queuePremove(selectedSq, castleTarget)
+            return
           }
         }
+        // Clicking your own piece switches selection (like Chess.com) instead of premoving onto it
         if (piece && piece.color === playerColor) {
           setSelectedSq(sq === selectedSq ? null : sq)
-        } else {
-          setSelectedSq(null)
-          setPremove(null)
+          return
         }
+        if (selectedSq && legalTargets.has(sq)) {
+          queuePremove(selectedSq, sq)
+          return
+        }
+        // Clicking an empty non-target square clears selection AND cancels queued premoves
+        setSelectedSq(null)
+        setPremoveQueue([])
         return
       }
 
-      if (!isMyTurn) return
+      if (!isMyTurn || busyMove) return
 
       // Intuitive castling by clicking your own Rook while your King is selected
       if (selectedSq) {
@@ -609,8 +652,113 @@ export function ChessBoard({
         setSelectedSq(null)
       }
     },
-    [busyMove, canPremove, chess, executeMove, isGameOver, isMyTurn, isWaiting, legalTargets, playerColor, selectedSq],
+    [
+      busyMove,
+      canPremove,
+      chess,
+      executeMove,
+      isGameOver,
+      isMyTurn,
+      isWaiting,
+      legalTargets,
+      playerColor,
+      queuePremove,
+      resolveCastlePremoveTarget,
+      selectedSq,
+    ],
   )
+
+  // Smooth 2D pointer drag-and-drop (desktop mouse + mobile touch) for moves AND premoves
+  const startBoardDrag = useCallback(
+    (e: React.PointerEvent, sq: Square) => {
+      if (isGameOver || isWaiting || !playerColor) return
+      if (e.pointerType === 'mouse' && e.button !== 0) return
+      const piece = chess.get(sq)
+      if (!piece || piece.color !== playerColor) return
+      setDragState({
+        from: sq,
+        piece: { type: piece.type, color: piece.color },
+        startX: e.clientX,
+        startY: e.clientY,
+        x: e.clientX,
+        y: e.clientY,
+        active: false,
+      })
+    },
+    [chess, isGameOver, isWaiting, playerColor],
+  )
+
+  useEffect(() => {
+    if (!dragState) return
+
+    const onMove = (e: PointerEvent) => {
+      const cur = dragRef.current
+      if (!cur) return
+      const dist = Math.hypot(e.clientX - cur.startX, e.clientY - cur.startY)
+      const nowActive = cur.active || dist >= 6
+      if (nowActive && !cur.active) {
+        setSelectedSq(cur.from)
+      }
+      setDragState({ ...cur, x: e.clientX, y: e.clientY, active: nowActive })
+    }
+
+    const onUp = (e: PointerEvent) => {
+      const cur = dragRef.current
+      setDragState(null)
+      if (!cur || !cur.active || !playerColor) return
+      suppressClickSqRef.current = cur.from
+
+      const hit = document.elementFromPoint(e.clientX, e.clientY)
+      const sqEl = hit?.closest('[data-square]') as HTMLElement | null
+      const dropSq = sqEl?.getAttribute('data-square') as Square | null
+      if (!dropSq || dropSq === cur.from) return
+
+      if (canPremove) {
+        const castleTarget = resolveCastlePremoveTarget(cur.from, dropSq)
+        if (castleTarget) {
+          queuePremove(cur.from, castleTarget)
+          return
+        }
+        const targets = getPremoveTargets(chess, cur.from, playerColor)
+        if (targets.has(dropSq)) {
+          queuePremove(cur.from, dropSq)
+        }
+      } else if (isMyTurn && !busyMove) {
+        const castleTarget = resolveCastlingRookClick(chess, cur.from, dropSq)
+        if (castleTarget) {
+          void executeMove(cur.from, castleTarget)
+          return
+        }
+        const legal = chess.moves({ square: cur.from, verbose: true }).some(m => m.to === dropSq)
+        if (legal) {
+          if (isPromotionMove(chess, cur.from, dropSq)) {
+            setPendingPromo({ from: cur.from, to: dropSq })
+          } else {
+            void executeMove(cur.from, dropSq)
+          }
+        }
+      }
+    }
+
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+    return () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+    }
+  }, [
+    Boolean(dragState),
+    busyMove,
+    canPremove,
+    chess,
+    executeMove,
+    isMyTurn,
+    playerColor,
+    queuePremove,
+    resolveCastlePremoveTarget,
+  ])
 
   // Process spoken chess alternatives (strictly turn-locked, evaluates top 5 hypotheses!)
   const handleSpokenAlternatives = useCallback(
@@ -952,9 +1100,9 @@ export function ChessBoard({
     <div
       className="chess-immersive-stage"
       onContextMenu={e => {
-        if (premove) {
+        if (premoveQueue.length > 0) {
           e.preventDefault()
-          setPremove(null)
+          setPremoveQueue([])
         }
       }}
     >
@@ -991,7 +1139,7 @@ export function ChessBoard({
               selectedSq={selectedSq}
               legalTargets={legalTargets}
               isPremoveMode={canPremove}
-              premove={premove}
+              premoves={premoveQueue}
               lastMove={lastMove}
               inCheckSq={inCheckKingSq}
               onSquareClick={handleSquareClick}
@@ -1011,7 +1159,8 @@ export function ChessBoard({
                   const isDarkSq = (FILES.indexOf(file) + Number(rank)) % 2 === 1
                   const piece = chess.get(sq)
                   const isSelected = selectedSq === sq
-                  const isPremoveSq = premove && (premove.from === sq || premove.to === sq)
+                  const isDraggingFrom = Boolean(dragState?.active && dragState.from === sq)
+                  const isPremoveSq = premoveQueue.some(pm => pm.from === sq || pm.to === sq)
                   const isLast = lastMove && (lastMove.from === sq || lastMove.to === sq)
                   const isCheckSq = inCheckKingSq === sq
                   const isLegal = legalTargets.has(sq)
@@ -1021,15 +1170,24 @@ export function ChessBoard({
                     <button
                       key={sq}
                       type="button"
+                      data-square={sq}
                       className={`chess-square ${isDarkSq ? 'dark' : ''} ${isLast ? 'last-move' : ''} ${
                         isPremoveSq ? 'premove-sq' : ''
                       } ${isSelected ? 'selected' : ''} ${isCheckSq ? 'in-check' : ''}`}
+                      onPointerDown={e => startBoardDrag(e, sq)}
                       onClick={() => handleSquareClick(sq)}
                       aria-label={`Square ${sq}`}
                     >
                       {fIdx === 0 && <span className="coord-rank">{rank}</span>}
                       {rIdx === 7 && <span className="coord-file">{file}</span>}
-                      {piece && <ChessPieceSvg type={piece.type} color={piece.color} />}
+                      {piece && (
+                        <span
+                          className={`chess-piece-slot ${isDraggingFrom ? 'is-dragging' : ''}`}
+                          aria-hidden="true"
+                        >
+                          <ChessPieceSvg type={piece.type} color={piece.color} />
+                        </span>
+                      )}
                       {isLegal && !isCaptureTarget && <span className="legal-dot" />}
                       {isLegal && isCaptureTarget && <span className="legal-capture-ring" />}
                     </button>
@@ -1041,19 +1199,34 @@ export function ChessBoard({
         </div>
       )}
 
+      {/* Floating dragged piece ghost for 2D desktop & touch drag-and-drop */}
+      {dragState?.active && (
+        <div
+          className="chess-drag-ghost"
+          style={{ left: dragState.x, top: dragState.y }}
+          aria-hidden="true"
+        >
+          <ChessPieceSvg
+            type={dragState.piece.type as 'p' | 'r' | 'n' | 'b' | 'q' | 'k'}
+            color={dragState.piece.color}
+          />
+        </div>
+      )}
+
       {/* Voice Command Live Transcript / Premove Status Floating Banner */}
-      {(voiceBanner || premove) && (
+      {(voiceBanner || premoveQueue.length > 0) && (
         <div className="chess-status-toast-wrap">
           {voiceBanner && (
             <div className={`chess-toast tone-${voiceBanner.tone}`}>{voiceBanner.text}</div>
           )}
-          {premove && (
+          {premoveQueue.length > 0 && (
             <button
               type="button"
               className="chess-toast tone-premove"
-              onClick={() => setPremove(null)}
+              onClick={() => setPremoveQueue([])}
             >
-              Premove {premove.from}→{premove.to} · Tap to cancel
+              Premove {premoveQueue[0].from}→{premoveQueue[0].to}
+              {premoveQueue.length > 1 ? ` (+${premoveQueue.length - 1})` : ''} · Tap or right-click to cancel
             </button>
           )}
         </div>
@@ -1072,10 +1245,11 @@ export function ChessBoard({
               type="button"
               className={`hud-pill-btn ${voiceLive ? 'hud-voice-active' : ''}`}
               onClick={onOpenComm}
-              aria-label="Open match chat and voice"
+              aria-label="Open voice and text chat"
+              title="Voice & Text Chat"
             >
-              <MessageSquare size={14} />
-              <span className="hud-label-sm">Chat</span>
+              {voiceLive ? <AudioLines size={14} /> : <Headset size={14} />}
+              <span className="hud-label-sm">Voice</span>
               {unreadComm > 0 && <span className="badge-dot">{unreadComm}</span>}
             </button>
           )}

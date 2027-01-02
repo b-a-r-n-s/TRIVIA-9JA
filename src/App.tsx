@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { Brain, Compass, Crown, MessageSquare, Moon, Sun, Trophy, Volume2, VolumeX } from 'lucide-react'
+import { AudioLines, Brain, Compass, Crown, Headset, Moon, Sun, Trophy, Volume2, VolumeX } from 'lucide-react'
 import { api, type ActivePlayer, type BoardThemeId, type SessionBundle, type TriviaMode } from './lib/api'
 import { isSoundEnabled, setSoundEnabled, sfx } from './lib/sound'
 import {
@@ -45,7 +45,7 @@ const FALLBACK_SESSION: SessionBundle = {
   user: { id: 'local-preview', email: null, is_guest: true },
   profile: {
     user_id: 'local-preview',
-    display_name: 'NaijaPlayer',
+    display_name: 'Guest',
     username: null,
     avatar_url: 'bust:slate',
     age: null,
@@ -477,10 +477,10 @@ export default function App() {
               type="button"
               className={`icon-btn comm-trigger-btn ${voiceLive ? 'voice-live' : ''}`}
               onClick={openComm}
-              aria-label="Open text and voice chat"
-              title="Text & Voice Chat"
+              aria-label="Open voice and text chat"
+              title="Voice & Text Chat"
             >
-              <MessageSquare size={15} />
+              {voiceLive ? <AudioLines size={15} /> : <Headset size={15} />}
               {unreadComm > 0 && <span className="badge-dot">{unreadComm}</span>}
               {voiceLive && <span className="voice-active-pip" aria-hidden="true" />}
             </button>
@@ -671,6 +671,7 @@ export default function App() {
         <AuthModal
           initialMode={authModal}
           currentName={session.profile.display_name}
+          isGuest={session.user.is_guest}
           onClose={closeAuth}
           onAuthenticated={bundle => {
             setSession(bundle)

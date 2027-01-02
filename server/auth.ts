@@ -109,12 +109,35 @@ export type SessionBundle = {
   }
 }
 
-const GUEST_TITLES = ['Eagle', 'Lion', 'Crown', 'Spark', 'Lagos', 'Zaria', 'Benin', 'Abuja', 'Ife', 'Kano']
+const GUEST_HANDLES = [
+  'VelvetRook',
+  'ObsidianKing',
+  'SolarKnight',
+  'CrownGambit',
+  'NovaBlitz',
+  'ApexTactician',
+  'MidnightBishop',
+  'GoldTempo',
+  'SilentCheck',
+  'IronCastle',
+  'VelvetQueen',
+  'EkoGrand',
+  'CipherRook',
+  'JadeKnight',
+  'AtlasGambit',
+  'VortexKing',
+  'OnyxQueen',
+  'KairoBlitz',
+  'SoraKnight',
+  'ZaraGambit',
+  'TobiRook',
+  'AmaraCrown',
+]
 
 function randomGuestName(): string {
-  const word = GUEST_TITLES[Math.floor(Math.random() * GUEST_TITLES.length)]
-  const num = Math.floor(100 + Math.random() * 900)
-  return `Naija${word}_${num}`
+  const handle = GUEST_HANDLES[Math.floor(Math.random() * GUEST_HANDLES.length)]
+  const num = Math.floor(10 + Math.random() * 89)
+  return `${handle}${num}`
 }
 
 export async function loadSessionBundle(userId: string): Promise<SessionBundle | null> {
@@ -137,7 +160,7 @@ export async function loadSessionBundle(userId: string): Promise<SessionBundle |
     user: { id: row.id, email: row.email ?? null, is_guest: Boolean(row.is_guest) },
     profile: {
       user_id: row.id,
-      display_name: row.display_name || 'Naija Player',
+      display_name: row.display_name || 'Guest',
       username: row.username ?? null,
       avatar_url: row.avatar_url || 'bust:slate',
       age: row.age ?? null,

@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  AudioLines,
   Check,
   Copy,
-  Headphones,
-  MessageSquare,
+  Headset,
   Mic,
   MicOff,
+  PhoneCall,
   PhoneOff,
   Radio,
   Send,
   Users,
+  Volume2,
   X,
 } from 'lucide-react'
 import { api, type ChatMessage, type SessionBundle, type VoicePeer } from '../lib/api'
@@ -79,6 +81,8 @@ export function CommHub({
   const [voiceRoomId, setVoiceRoomId] = useState<string | null>(null)
   const [muted, setMuted] = useState(false)
   const [micLevel, setMicLevel] = useState(0)
+  const [audioBlocked, setAudioBlocked] = useState(false)
+  const [speakingPeers, setSpeakingPeers] = useState<string[]>([])
 
   const voiceSessionRef = useRef<WebRtcVoiceSession | null>(null)
   const lastMsgIsoRef = useRef<string | null>(null)
@@ -251,6 +255,8 @@ export function CommHub({
       onPeers: peers => setVoicePeers(peers),
       onMicLevel: lvl => setMicLevel(lvl),
       onP2pEvent: ev => emitP2pEvent(ev),
+      onAudioBlocked: blocked => setAudioBlocked(blocked),
+      onSpeakingPeers: ids => setSpeakingPeers(ids),
     })
     voiceSessionRef.current = vs
     setActiveVoiceSession(vs)
@@ -268,6 +274,8 @@ export function CommHub({
     setVoiceRoomId(null)
     setMuted(false)
     setMicLevel(0)
+    setAudioBlocked(false)
+    setSpeakingPeers([])
   }
 
   const toggleMute = () => {
@@ -324,7 +332,11 @@ export function CommHub({
           <aside className="comm-drawer" role="dialog" aria-modal="true" aria-label="Text and Voice Chat">
             <div className="comm-header">
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <MessageSquare size={17} color="var(--emerald-hi)" />
+                {inVoiceHere ? (
+                  <AudioLines size={17} color="var(--emerald-hi)" />
+                ) : (
+                  <Headset size={17} color="var(--emerald-hi)" />
+                )}
                 <strong>{activeRoomLabel}</strong>
               </div>
               <button type="button" className="icon-btn" onClick={onClose} aria-label="Close chat">
@@ -423,10 +435,14 @@ export function CommHub({
               <div className={`comm-voice-bar ${inVoiceHere ? 'live' : ''}`}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                    <Headphones size={16} color={inVoiceHere ? 'var(--emerald-hi)' : 'var(--ink-2)'} />
+                    {inVoiceHere ? (
+                      <AudioLines size={16} color="var(--emerald-hi)" />
+                    ) : (
+                      <Headset size={16} color="var(--ink-2)" />
+                    )}
                     <div style={{ minWidth: 0 }}>
                       <strong style={{ display: 'block', fontSize: 13 }}>
-                        {inVoiceHere ? 'Full-Duplex Voice Live' : 'Voice Chat'}
+                        {inVoiceHere ? 'Voice Chat Live' : 'Voice Chat'}
                       </strong>
                       <small className="muted" style={{ fontSize: 11 }}>
                         {voiceNote ||
@@ -468,22 +484,40 @@ export function CommHub({
                       disabled={voiceStatus === 'connecting'}
                       onClick={() => void handleJoinVoice()}
                     >
-                      <Mic size={14} /> {voiceStatus === 'connecting' ? 'Joining…' : 'Join Voice'}
+                      <PhoneCall size={14} /> {voiceStatus === 'connecting' ? 'Joining…' : 'Join Voice'}
                     </button>
                   )}
                 </div>
 
+                {inVoiceHere && audioBlocked && (
+                  <button
+                    type="button"
+                    className="voice-unlock-btn"
+                    onClick={() => void voiceSessionRef.current?.unlockAudio()}
+                  >
+                    <Volume2 size={14} /> Tap to hear voice
+                  </button>
+                )}
+
                 {voicePeers.length > 0 && (
                   <div className="voice-peer-row">
-                    {voicePeers.map(p => (
-                      <span key={p.user_id} className="voice-peer-pill">
-                        <span className="avatar-circle" style={{ width: 20, height: 20 }}>
-                          {renderAvatar(p.avatar_url)}
+                    {voicePeers.map(p => {
+                      const isSpeaking = p.is_self
+                        ? !muted && micLevel > 0.08
+                        : speakingPeers.includes(p.user_id)
+                      return (
+                        <span
+                          key={p.user_id}
+                          className={`voice-peer-pill ${isSpeaking ? 'speaking' : ''}`}
+                        >
+                          <span className="avatar-circle" style={{ width: 20, height: 20 }}>
+                            {renderAvatar(p.avatar_url)}
+                          </span>
+                          <span>{p.is_self ? 'You' : p.display_name}</span>
+                          {p.muted && <MicOff size={11} color="var(--danger)" />}
                         </span>
-                        <span>{p.is_self ? 'You' : p.display_name}</span>
-                        {p.muted && <MicOff size={11} color="var(--danger)" />}
-                      </span>
-                    ))}
+                      )
+                    })}
                   </div>
                 )}
               </div>
