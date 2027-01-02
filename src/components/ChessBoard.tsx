@@ -40,7 +40,9 @@ import { BOARD_THEMES, resolveBoardTheme } from '../lib/boardThemes'
 import {
   createSpeechRecognizer,
   isSpeechRecognitionSupported,
-  parseVoiceChessCommand,
+  parseVoiceChessAlternatives,
+  type VoiceAccent,
+  type VoiceSensitivity,
 } from '../lib/chessVoice'
 import { getActiveVoiceSession, subscribeP2pEvents } from '../lib/webrtcVoice'
 import { sfx } from '../lib/sound'
@@ -162,10 +164,16 @@ export function ChessBoard({
   const [copiedState, setCopiedState] = useState<'code' | 'link' | 'pgn' | null>(null)
   const [qrUrl, setQrUrl] = useState<string | null>(null)
 
-  // Mobile-first Voice Command state
+  // Mobile-first Voice Command state (with accent & sensitivity tuning)
   const speechSupported = useMemo(() => isSpeechRecognitionSupported(), [])
   const [voiceListening, setVoiceListening] = useState(false)
   const [wakeModeOn, setWakeModeOn] = useState(false)
+  const [voiceAccent, setVoiceAccent] = useState<VoiceAccent>(
+    () => (localStorage.getItem('trivia9ja.voiceAccent') as VoiceAccent) || 'en-NG',
+  )
+  const [voiceSensitivity, setVoiceSensitivity] = useState<VoiceSensitivity>(
+    () => (localStorage.getItem('trivia9ja.voiceSensitivity') as VoiceSensitivity) || 'adaptive',
+  )
   const [voiceBanner, setVoiceBanner] = useState<{ text: string; tone: 'info' | 'ok' | 'warn' } | null>(null)
 
   const lastMoveCountRef = useRef<number>(initialOnlineGame?.moves?.length ?? 0)
@@ -174,6 +182,9 @@ export function ChessBoard({
   const moveListRef = useRef<HTMLDivElement>(null)
   const recognizerRef = useRef<{ start: () => void; stop: () => void } | null>(null)
   const bannerTimerRef = useRef<number | null>(null)
+  const pressStartRef = useRef<number>(0)
+  const releaseTailRef = useRef<number | null>(null)
+  const voiceHandledRef = useRef<boolean>(false)
 
   const currentFen = isOnline ? onlineGame?.fen || new Chess().fen() : localFen
   const moves = isOnline ? onlineGame?.moves || [] : localMoves
@@ -598,65 +609,106 @@ export function ChessBoard({
     [busyMove, canPremove, chess, executeMove, isGameOver, isMyTurn, isWaiting, legalTargets, playerColor, selectedSq],
   )
 
-  // Process spoken chess transcript (strictly turn-locked!)
-  const handleSpokenTranscript = useCallback(
-    (transcript: string, isFinal: boolean, requireWakeWord: boolean) => {
+  // Process spoken chess alternatives (strictly turn-locked, evaluates top 5 hypotheses!)
+  const handleSpokenAlternatives = useCallback(
+    (alternatives: string[], isFinal: boolean, requireWakeWord: boolean) => {
+      if (voiceHandledRef.current && !requireWakeWord) return
+      const primary = alternatives[0] || ''
+
       if (!isMyTurn) {
         if (!requireWakeWord && isFinal) {
           flashVoiceBanner('Wait for your turn to issue a voice move.', 'warn')
         }
         return
       }
-      const parsed = parseVoiceChessCommand(chess, transcript, { requireWakeWord })
+
+      // Show live interim transcript so the speaker sees what the mic is hearing in real time
+      if (!isFinal && !requireWakeWord) {
+        flashVoiceBanner(`🎙 "${primary}…"`, 'info', 2500)
+        // Allow fast interim fire ONLY on strict 2+ word exact matches (prevents clipping "e4 to e5" at "e4")
+        if (primary.split(/\s+/).length >= 2) {
+          const quick = parseVoiceChessAlternatives(chess, alternatives, {
+            requireWakeWord: false,
+            sensitivity: 'strict',
+          })
+          if (quick.kind === 'move') {
+            voiceHandledRef.current = true
+            flashVoiceBanner(`🎙 "${quick.spoken}" → ${quick.move.san}`, 'ok', 2200)
+            void executeMove(quick.from, quick.to, quick.promotion)
+            recognizerRef.current?.stop()
+          }
+        }
+        return
+      }
+
+      const parsed = parseVoiceChessAlternatives(chess, alternatives, {
+        requireWakeWord,
+        sensitivity: voiceSensitivity,
+      })
       if (parsed.kind === 'ignored') return
 
       if (parsed.kind === 'move') {
-        flashVoiceBanner(`🎙 "${parsed.spoken}" → ${parsed.move.san}`, 'ok', 2200)
+        voiceHandledRef.current = true
+        flashVoiceBanner(
+          `🎙 "${parsed.spoken}" → ${parsed.move.san}${parsed.fuzzy ? ' (matched)' : ''}`,
+          'ok',
+          2400,
+        )
         void executeMove(parsed.from, parsed.to, parsed.promotion)
         if (!requireWakeWord) {
           recognizerRef.current?.stop()
         }
       } else if (isFinal) {
         if (parsed.kind === 'ambiguous') {
-          flashVoiceBanner(parsed.message, 'warn', 3200)
+          flashVoiceBanner(parsed.message, 'warn', 3600)
         } else if (!requireWakeWord) {
-          flashVoiceBanner(parsed.message, 'warn', 2400)
+          flashVoiceBanner(parsed.message, 'warn', 3200)
         }
       }
     },
-    [chess, executeMove, flashVoiceBanner, isMyTurn],
+    [chess, executeMove, flashVoiceBanner, isMyTurn, voiceSensitivity],
   )
 
-  // Mobile-First Hold-to-Command (also supports single tap!)
+  // Smart Mobile Tap-OR-Hold Voice Button:
+  // - Quick Tap (<350ms): latches open until you finish speaking (never cuts off on tap!)
+  // - Hold (>=350ms): keeps a 550ms trailing grace window on release so final syllable ("f3") isn't clipped!
   const startHoldVoiceCommand = () => {
     if (!speechSupported) {
       flashVoiceBanner('Voice commands need Chrome, Edge, or Safari.', 'warn')
       return
     }
     if (!isMyTurn) {
-      flashVoiceBanner('Hold 🎙 Move when it is your turn.', 'warn')
+      flashVoiceBanner('Tap or hold 🎙 Move when it is your turn.', 'warn')
       return
+    }
+    if (releaseTailRef.current !== null) {
+      window.clearTimeout(releaseTailRef.current)
+      releaseTailRef.current = null
     }
     if (voiceListening) {
       recognizerRef.current?.stop()
       return
     }
 
+    pressStartRef.current = Date.now()
+    voiceHandledRef.current = false
+
     // Release outbound WebRTC mic cleanly during mobile voice command so Android/iOS OS audio never collides
     getActiveVoiceSession()?.pauseMicForVoiceCommand(true)
     setVoiceListening(true)
-    flashVoiceBanner('🎙 Say move (e.g. "e2 to e4", "knight f3", "castle kingside")', 'info', 4500)
+    flashVoiceBanner('🎙 Speak move (e.g. "queen to f3", "e2 to e4", "castle")', 'info', 5500)
 
     const rec = createSpeechRecognizer({
       continuous: false,
-      onResult: (text, isFinal) => handleSpokenTranscript(text, isFinal, false),
+      lang: voiceAccent,
+      onResult: (alts, isFinal) => handleSpokenAlternatives(alts, isFinal, false),
       onEnd: () => {
         setVoiceListening(false)
         recognizerRef.current = null
         getActiveVoiceSession()?.pauseMicForVoiceCommand(false)
       },
       onError: msg => {
-        flashVoiceBanner(msg, 'warn', 3000)
+        flashVoiceBanner(msg, 'warn', 3200)
         setVoiceListening(false)
         recognizerRef.current = null
         getActiveVoiceSession()?.pauseMicForVoiceCommand(false)
@@ -667,12 +719,19 @@ export function ChessBoard({
   }
 
   const stopHoldVoiceCommand = () => {
-    if (recognizerRef.current && !wakeModeOn) {
-      recognizerRef.current.stop()
-    }
+    if (!recognizerRef.current || wakeModeOn) return
+    const heldMs = Date.now() - pressStartRef.current
+    // If user did a quick tap (<350ms), KEEP listening until SpeechRecognition finishes their phrase!
+    if (heldMs < 350) return
+    // If user held the button, wait 550ms trailing decode window so final phoneme isn't clipped!
+    if (releaseTailRef.current !== null) window.clearTimeout(releaseTailRef.current)
+    releaseTailRef.current = window.setTimeout(() => {
+      recognizerRef.current?.stop()
+      releaseTailRef.current = null
+    }, 550)
   }
 
-  // Optional Hands-Free Wake-Word mode ("Move e2 to e4") — strictly ignores banter without wake word!
+  // Optional Hands-Free Wake-Word mode ("Move queen to f3") — strictly ignores banter without wake word!
   useEffect(() => {
     if (!wakeModeOn || !speechSupported || isGameOver || isWaiting) return
     let active = true
@@ -680,14 +739,15 @@ export function ChessBoard({
       if (!active) return
       const rec = createSpeechRecognizer({
         continuous: true,
-        onResult: (text, isFinal) => {
-          if (isFinal) handleSpokenTranscript(text, true, true)
+        lang: voiceAccent,
+        onResult: (alts, isFinal) => {
+          if (isFinal) handleSpokenAlternatives(alts, true, true)
         },
         onEnd: () => {
           if (active) window.setTimeout(launch, 400)
         },
         onError: msg => {
-          flashVoiceBanner(msg, 'warn', 3000)
+          flashVoiceBanner(msg, 'warn', 3200)
           setWakeModeOn(false)
         },
       })
@@ -700,7 +760,7 @@ export function ChessBoard({
       recognizerRef.current?.stop()
       recognizerRef.current = null
     }
-  }, [wakeModeOn, speechSupported, isGameOver, isWaiting, handleSpokenTranscript, flashVoiceBanner])
+  }, [wakeModeOn, speechSupported, voiceAccent, isGameOver, isWaiting, handleSpokenAlternatives, flashVoiceBanner])
 
   const handleOnlineAction = async (action: 'resign' | 'offer_draw' | 'accept_draw' | 'decline_draw') => {
     if (!onlineGame) return
@@ -1259,14 +1319,46 @@ export function ChessBoard({
                   : 'Tap a piece to queue a premove.'}
             </p>
             {speechSupported && (
-              <label className="wake-toggle-row">
-                <input
-                  type="checkbox"
-                  checked={wakeModeOn}
-                  onChange={e => setWakeModeOn(e.target.checked)}
-                />
-                <span>Hands-free wake word (&ldquo;Move …&rdquo;)</span>
-              </label>
+              <div className="voice-tuning-box">
+                <label className="wake-toggle-row" style={{ marginTop: 8 }}>
+                  <input
+                    type="checkbox"
+                    checked={wakeModeOn}
+                    onChange={e => setWakeModeOn(e.target.checked)}
+                  />
+                  <span>Hands-free wake word (&ldquo;Move …&rdquo;)</span>
+                </label>
+                <div className="voice-tuning-grid">
+                  <select
+                    aria-label="Voice accent model"
+                    className="voice-mini-select"
+                    value={voiceAccent}
+                    onChange={e => {
+                      const next = e.target.value as VoiceAccent
+                      setVoiceAccent(next)
+                      localStorage.setItem('trivia9ja.voiceAccent', next)
+                    }}
+                  >
+                    <option value="en-NG">Accent: Nigeria</option>
+                    <option value="en-GB">Accent: UK</option>
+                    <option value="en-US">Accent: US</option>
+                    <option value="auto">Accent: Auto</option>
+                  </select>
+                  <select
+                    aria-label="Voice command sensitivity"
+                    className="voice-mini-select"
+                    value={voiceSensitivity}
+                    onChange={e => {
+                      const next = e.target.value as VoiceSensitivity
+                      setVoiceSensitivity(next)
+                      localStorage.setItem('trivia9ja.voiceSensitivity', next)
+                    }}
+                  >
+                    <option value="adaptive">Smart Adaptive</option>
+                    <option value="strict">Strict Exact</option>
+                  </select>
+                </div>
+              </div>
             )}
             {isOnline && onlineGame?.draw_offer_by && onlineGame.draw_offer_by !== session.user.id && (
               <div className="alert alert-info" style={{ marginTop: 10, padding: 10 }}>
