@@ -14,6 +14,8 @@ import {
   createStudioEnvironment,
 } from './studioEnv'
 import type { RenderTier } from './deviceTier'
+import type { BoardThemeId } from '../lib/api'
+import { resolveBoardTheme } from '../lib/boardThemes'
 
 export type CameraPreset = 'iso' | 'cinematic' | 'top'
 
@@ -33,32 +35,32 @@ function squareToWorld(sq: string): [number, number] {
 }
 
 /**
- * Full-Viewport Playable 3D Marble & Brushed-Gold Chessboard:
- * - Procedural HDR Studio softbox reflections
- * - Veined Nero Marquina obsidian / Carrara ivory stone (Dark) or Alabaster / Heritage Jade (Light)
- * - Engraved A-H / 1-8 rim coordinates
- * - Hover elevation & smooth selected piece levitation (+0.42) with glowing aura
- * - 3 smooth Camera Presets (Isometric / Cinematic / Top 3D) + drag orbit
+ * Full-Viewport Playable 3D Marble/Wood Chessboard with custom per-user board themes,
+ * premove highlights, smooth tap-vs-orbit gesture isolation, and castling animations.
  */
 export function PlayableChess3D({
   fen,
   theme,
+  boardTheme = 'auto',
   tier,
   flipped,
   cameraPreset,
   selectedSq,
   legalTargets,
+  premove,
   lastMove,
   inCheckSq,
   onSquareClick,
 }: {
   fen: string
   theme: VisualTheme
+  boardTheme?: BoardThemeId
   tier: RenderTier
   flipped: boolean
   cameraPreset: CameraPreset
   selectedSq: Square | null
   legalTargets: Map<Square, boolean>
+  premove?: { from: Square; to: Square } | null
   lastMove: { from: string; to: string } | null
   inCheckSq: Square | null
   onSquareClick: (sq: Square) => void
@@ -146,9 +148,14 @@ export function PlayableChess3D({
     rim.position.set(-8, 6, -7)
     scene.add(rim)
 
-    const mats = createThemeMaterials(theme, lite)
+    const spec = resolveBoardTheme(boardTheme, theme)
+    const mats = createThemeMaterials(theme, lite, boardTheme)
     const geoms = getPieceGeometries(lite)
-    const rimTex = createBoardRimTexture(theme)
+    const rimTex = createBoardRimTexture(theme, {
+      frameHex: spec.frameHex,
+      borderLineColor: spec.borderLineColor,
+      coordColor: spec.coordColor,
+    })
     const shadowTex = createSoftShadowTexture(theme)
 
     // Grounded soft shadow plane beneath board
@@ -408,7 +415,7 @@ export function PlayableChess3D({
         container.removeChild(renderer.domElement)
       }
     }
-  }, [theme, tier])
+  }, [theme, boardTheme, tier])
 
   // Respond to board flip & camera preset changes smoothly
   useEffect(() => {
@@ -494,9 +501,9 @@ export function PlayableChess3D({
         }
       }
     }
-  }, [fen, lastMove?.from, lastMove?.to, theme, tier])
+  }, [fen, lastMove?.from, lastMove?.to, theme, boardTheme, tier])
 
-  // Sync square highlights & 3D legal move markers
+  // Sync square highlights, premove markers, & 3D legal move markers
   useEffect(() => {
     const st = sceneStateRef.current
     if (!st) return
@@ -524,6 +531,11 @@ export function PlayableChess3D({
     if (lastMove) {
       addPlate(lastMove.from, 0xe0b052, 0.34, 0.055)
       addPlate(lastMove.to, 0xe0b052, 0.44, 0.055)
+    }
+
+    if (premove) {
+      addPlate(premove.from, 0xe11d48, 0.42, 0.057)
+      addPlate(premove.to, 0xf43f5e, 0.54, 0.057)
     }
 
     if (selectedSq) {
@@ -559,7 +571,7 @@ export function PlayableChess3D({
       marker.position.set(x, 0.063, z)
       st.overlayGroup.add(marker)
     })
-  }, [selectedSq, legalTargets, lastMove?.from, lastMove?.to, inCheckSq, theme, tier])
+  }, [selectedSq, legalTargets, premove?.from, premove?.to, lastMove?.from, lastMove?.to, inCheckSq, theme, boardTheme, tier])
 
   return (
     <div className="chess-fullscreen-3d">

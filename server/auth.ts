@@ -92,6 +92,7 @@ export type SessionBundle = {
     age: number | null
     bio: string
     theme: 'dark' | 'light' | 'system'
+    board_theme: string
     preferred_language: 'en' | 'ha' | 'yo' | 'ig'
   }
   progress: {
@@ -120,7 +121,7 @@ export async function loadSessionBundle(userId: string): Promise<SessionBundle |
   const res = await query(
     `SELECT
        u.id, u.email, u.is_guest,
-       p.display_name, p.username, p.avatar_url, p.age, p.bio, p.theme, p.preferred_language,
+       p.display_name, p.username, p.avatar_url, p.age, p.bio, p.theme, p.board_theme, p.preferred_language,
        pr.coins, pr.current_level, pr.levels_completed, pr.total_correct, pr.total_answered,
        pr.chess_elo, pr.chess_wins, pr.chess_losses, pr.chess_draws
      FROM users u
@@ -142,6 +143,7 @@ export async function loadSessionBundle(userId: string): Promise<SessionBundle |
       age: row.age ?? null,
       bio: row.bio || '',
       theme: row.theme || 'dark',
+      board_theme: row.board_theme || 'auto',
       preferred_language: row.preferred_language || 'en',
     },
     progress: {

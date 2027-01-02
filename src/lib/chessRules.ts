@@ -187,3 +187,78 @@ export function computeMaterialBalance(chess: Chess): number {
   }
   return balance
 }
+
+const ALL_FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']
+
+/**
+ * Computes geometrically valid premove target squares for a player's own piece
+ * while waiting for the opponent's move (Chess.com / Lichess premove semantics).
+ */
+export function getPremoveTargets(chess: Chess, from: Square, playerColor: 'w' | 'b'): Set<Square> {
+  const targets = new Set<Square>()
+  const piece = chess.get(from)
+  if (!piece || piece.color !== playerColor) return targets
+
+  const fIdx = ALL_FILES.indexOf(from[0])
+  const rank = Number(from[1])
+  if (fIdx < 0 || Number.isNaN(rank)) return targets
+
+  const add = (f: number, r: number) => {
+    if (f < 0 || f > 7 || r < 1 || r > 8) return
+    const sq = `${ALL_FILES[f]}${r}` as Square
+    if (sq !== from) targets.add(sq)
+  }
+
+  if (piece.type === 'p') {
+    const dir = playerColor === 'w' ? 1 : -1
+    const startRank = playerColor === 'w' ? 2 : 7
+    add(fIdx, rank + dir)
+    if (rank === startRank) add(fIdx, rank + dir * 2)
+    // Diagonal captures (opponent might move a piece there before our turn)
+    add(fIdx - 1, rank + dir)
+    add(fIdx + 1, rank + dir)
+    return targets
+  }
+
+  if (piece.type === 'n') {
+    const deltas = [
+      [1, 2], [2, 1], [-1, 2], [-2, 1],
+      [1, -2], [2, -1], [-1, -2], [-2, -1],
+    ]
+    for (const [df, dr] of deltas) add(fIdx + df, rank + dr)
+    return targets
+  }
+
+  if (piece.type === 'k') {
+    for (let df = -1; df <= 1; df++) {
+      for (let dr = -1; dr <= 1; dr++) {
+        if (df !== 0 || dr !== 0) add(fIdx + df, rank + dr)
+      }
+    }
+    // Castling premove targets from home square
+    if (playerColor === 'w' && from === 'e1') {
+      targets.add('g1')
+      targets.add('c1')
+    } else if (playerColor === 'b' && from === 'e8') {
+      targets.add('g8')
+      targets.add('c8')
+    }
+    return targets
+  }
+
+  const dirs: Array<[number, number]> = []
+  if (piece.type === 'b' || piece.type === 'q') dirs.push([1, 1], [1, -1], [-1, 1], [-1, -1])
+  if (piece.type === 'r' || piece.type === 'q') dirs.push([1, 0], [-1, 0], [0, 1], [0, -1])
+
+  for (const [df, dr] of dirs) {
+    for (let step = 1; step <= 7; step++) {
+      const nf = fIdx + df * step
+      const nr = rank + dr * step
+      if (nf < 0 || nf > 7 || nr < 1 || nr > 8) break
+      targets.add(`${ALL_FILES[nf]}${nr}` as Square)
+    }
+  }
+
+  return targets
+}
+

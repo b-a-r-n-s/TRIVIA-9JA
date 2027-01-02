@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { Brain, Compass, Crown, Moon, Sun, Trophy, Volume2, VolumeX } from 'lucide-react'
-import { api, type ActivePlayer, type SessionBundle, type TriviaMode } from './lib/api'
+import { Brain, Compass, Crown, MessageSquare, Moon, Sun, Trophy, Volume2, VolumeX } from 'lucide-react'
+import { api, type ActivePlayer, type BoardThemeId, type SessionBundle, type TriviaMode } from './lib/api'
 import { isSoundEnabled, setSoundEnabled, sfx } from './lib/sound'
 import { detectOptimalTier, type RenderTier } from './three/deviceTier'
 import { ErrorBoundary3D } from './three/ErrorBoundary3D'
@@ -12,6 +12,7 @@ import { ChessArena } from './components/ChessArena'
 import { RankingsView } from './components/RankingsView'
 import { AuthModal } from './components/AuthModal'
 import { ProfileModal } from './components/ProfileModal'
+import { CommHub, type ActiveCommRoom } from './components/CommHub'
 import { renderAvatar } from './components/ChessPieces'
 
 const HeroScene3D = lazy(() =>
@@ -30,6 +31,7 @@ type NavHistoryState = {
   triviaView: ActiveTriviaView
   chessInMatch: boolean
   showProfile: boolean
+  showComm: boolean
   authModal: 'register' | 'login' | null
 }
 
@@ -43,6 +45,7 @@ const FALLBACK_SESSION: SessionBundle = {
     age: null,
     bio: '',
     theme: 'dark',
+    board_theme: 'auto',
     preferred_language: 'en',
   },
   progress: {
@@ -66,6 +69,7 @@ function makeNavState(partial: Partial<Omit<NavHistoryState, 'trivia9jaNav'>> = 
     triviaView: partial.triviaView ?? { kind: 'hub' },
     chessInMatch: partial.chessInMatch ?? false,
     showProfile: partial.showProfile ?? false,
+    showComm: partial.showComm ?? false,
     authModal: partial.authModal ?? null,
   }
 }
@@ -74,6 +78,9 @@ export default function App() {
   const [session, setSession] = useState<SessionBundle>(FALLBACK_SESSION)
   const [theme, setTheme] = useState<'dark' | 'light'>(() =>
     (localStorage.getItem('trivia9ja.theme') as 'dark' | 'light') || 'dark',
+  )
+  const [boardTheme, setBoardTheme] = useState<BoardThemeId>(
+    () => (localStorage.getItem('trivia9ja.boardTheme') as BoardThemeId) || 'auto',
   )
   const [renderTier] = useState<RenderTier>(() => detectOptimalTier())
   const [soundOn, setSoundOn] = useState(() => isSoundEnabled())
@@ -88,10 +95,14 @@ export default function App() {
   const [exitMatchSignal, setExitMatchSignal] = useState(0)
 
   const [showProfile, setShowProfile] = useState(false)
+  const [showComm, setShowComm] = useState(false)
+  const [commRoom, setCommRoom] = useState<ActiveCommRoom | null>(null)
+  const [unreadComm, setUnreadComm] = useState(0)
+  const [voiceLive, setVoiceLive] = useState(false)
   const [authModal, setAuthModal] = useState<'register' | 'login' | null>(null)
 
   const navRef = useRef<NavHistoryState>(makeNavState())
-  navRef.current = makeNavState({ section, triviaView, chessInMatch, showProfile, authModal })
+  navRef.current = makeNavState({ section, triviaView, chessInMatch, showProfile, showComm, authModal })
   const isPoppingRef = useRef(false)
 
   const refreshSession = useCallback(async () => {
@@ -100,6 +111,10 @@ export default function App() {
       setSession(data)
       if (data.profile.theme === 'dark' || data.profile.theme === 'light') {
         setTheme(data.profile.theme)
+      }
+      if (data.profile.board_theme) {
+        setBoardTheme(data.profile.board_theme)
+        localStorage.setItem('trivia9ja.boardTheme', data.profile.board_theme)
       }
     } catch {}
   }, [])
@@ -110,6 +125,7 @@ export default function App() {
       cur.section === next.section &&
       cur.chessInMatch === next.chessInMatch &&
       cur.showProfile === next.showProfile &&
+      cur.showComm === next.showComm &&
       cur.authModal === next.authModal &&
       cur.triviaView.kind === next.triviaView.kind &&
       (cur.triviaView.kind !== 'play' ||
@@ -166,6 +182,7 @@ export default function App() {
       setTriviaView(target.triviaView)
       setChessInMatch(target.chessInMatch)
       setShowProfile(target.showProfile)
+      setShowComm(Boolean(target.showComm))
       setAuthModal(target.authModal)
       navRef.current = target
 
@@ -210,6 +227,30 @@ export default function App() {
     sfx.click()
     void api.updateProfile({ theme: next }).catch(() => {})
   }
+
+  const handleChangeBoardTheme = useCallback((next: BoardThemeId) => {
+    setBoardTheme(next)
+    localStorage.setItem('trivia9ja.boardTheme', next)
+    sfx.click()
+    void api.updateProfile({ board_theme: next }).catch(() => {})
+  }, [])
+
+  const openComm = useCallback(() => {
+    const nextState = makeNavState({ ...navRef.current, showComm: true, showProfile: false, authModal: null })
+    pushNav(nextState)
+    setShowComm(true)
+    setShowProfile(false)
+    setAuthModal(null)
+  }, [pushNav])
+
+  const closeComm = useCallback(() => {
+    const st = window.history.state as NavHistoryState | null
+    if (st?.trivia9jaNav && st.showComm) {
+      window.history.back()
+    } else {
+      setShowComm(false)
+    }
+  }, [])
 
   const toggleSound = () => {
     const next = !soundOn
@@ -410,6 +451,18 @@ export default function App() {
 
             <button
               type="button"
+              className={`icon-btn comm-trigger-btn ${voiceLive ? 'voice-live' : ''}`}
+              onClick={openComm}
+              aria-label="Open text and voice chat"
+              title="Text & Voice Chat"
+            >
+              <MessageSquare size={15} />
+              {unreadComm > 0 && <span className="badge-dot">{unreadComm}</span>}
+              {voiceLive && <span className="voice-active-pip" aria-hidden="true" />}
+            </button>
+
+            <button
+              type="button"
               className="icon-btn"
               onClick={toggleSound}
               aria-label={soundOn ? 'Mute sound effects' : 'Enable sound effects'}
@@ -491,6 +544,7 @@ export default function App() {
             userId={session.user.id}
             initialCode={triviaView.inviteCode}
             onCoinsChange={updateCoins}
+            onActiveRoomChange={setCommRoom}
             onExit={exitTriviaView}
           />
         )}
@@ -499,11 +553,17 @@ export default function App() {
           <ChessArena
             session={session}
             theme={theme}
+            boardTheme={boardTheme}
             tier={renderTier}
             initialInviteCode={chessInviteCode}
             initialTargetUserId={chessTargetUser}
             autoQuickMatch={chessQuickMatch}
             exitMatchSignal={exitMatchSignal}
+            unreadComm={unreadComm}
+            voiceLive={voiceLive}
+            onChangeBoardTheme={handleChangeBoardTheme}
+            onActiveRoomChange={setCommRoom}
+            onOpenComm={openComm}
             onClearAutoActions={() => {
               setChessInviteCode(null)
               setChessTargetUser(null)
@@ -563,6 +623,16 @@ export default function App() {
           </nav>
         </div>
       )}
+
+      {/* Core App-Wide Text & Full-Duplex Voice Chat Hub */}
+      <CommHub
+        session={session}
+        contextRoom={commRoom}
+        open={showComm}
+        onClose={closeComm}
+        onUnreadChange={setUnreadComm}
+        onVoiceStateChange={active => setVoiceLive(active)}
+      />
 
       {showProfile && (
         <ProfileModal

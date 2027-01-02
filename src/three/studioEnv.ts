@@ -137,21 +137,69 @@ export function createMarbleTexture(
 }
 
 /**
+ * Generates a procedural satin wood-grain CanvasTexture (for Classic Walnut boards).
+ */
+export function createWoodTexture(baseHex: string, grainHex: string, seed = 5): THREE.CanvasTexture {
+  const size = 256
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const ctx = canvas.getContext('2d')!
+
+  ctx.fillStyle = baseHex
+  ctx.fillRect(0, 0, size, size)
+
+  let s = seed * 7919 + 104729
+  const rand = () => {
+    s = (s * 7919 + 104729) % 233280
+    return s / 233280
+  }
+
+  ctx.strokeStyle = grainHex
+  for (let i = 0; i < 42; i++) {
+    ctx.beginPath()
+    ctx.lineWidth = 0.8 + rand() * 2.2
+    ctx.globalAlpha = 0.1 + rand() * 0.16
+    const baseY = (i / 42) * size
+    ctx.moveTo(0, baseY)
+    for (let x = 0; x <= size; x += 32) {
+      const wave = Math.sin(x * 0.03 + i * 0.4) * (2.5 + rand() * 2.5)
+      ctx.lineTo(x, baseY + wave)
+    }
+    ctx.stroke()
+  }
+  ctx.globalAlpha = 1
+
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.wrapS = THREE.RepeatWrapping
+  tex.wrapT = THREE.RepeatWrapping
+  return tex
+}
+
+/**
  * Generates an engraved metallic/graphite border coordinate decal for the 8x8 3D chessboard rim.
  */
-export function createBoardRimTexture(theme: VisualTheme): THREE.CanvasTexture {
+export function createBoardRimTexture(
+  theme: VisualTheme,
+  custom?: { frameHex: string; borderLineColor: string; coordColor: string },
+): THREE.CanvasTexture {
   const size = 1024
   const canvas = document.createElement('canvas')
   canvas.width = size
   canvas.height = size
   const ctx = canvas.getContext('2d')!
 
-  ctx.fillStyle = theme === 'dark' ? '#0c110e' : '#e6ebf1'
+  ctx.fillStyle = custom ? custom.frameHex : theme === 'dark' ? '#0c110e' : '#e6ebf1'
   ctx.fillRect(0, 0, size, size)
 
   // Hairline metallic border around inner playing field
   const margin = 66
-  ctx.strokeStyle = theme === 'dark' ? 'rgba(217, 167, 76, 0.58)' : 'rgba(51, 65, 85, 0.28)'
+  ctx.strokeStyle = custom
+    ? custom.borderLineColor
+    : theme === 'dark'
+      ? 'rgba(217, 167, 76, 0.58)'
+      : 'rgba(51, 65, 85, 0.28)'
   ctx.lineWidth = 3
   ctx.strokeRect(margin - 10, margin - 10, size - (margin - 10) * 2, size - (margin - 10) * 2)
 
@@ -161,7 +209,11 @@ export function createBoardRimTexture(theme: VisualTheme): THREE.CanvasTexture {
   const innerSpan = size - margin * 2
   const step = innerSpan / 8
 
-  ctx.fillStyle = theme === 'dark' ? 'rgba(217, 167, 76, 0.72)' : 'rgba(15, 23, 42, 0.62)'
+  ctx.fillStyle = custom
+    ? custom.coordColor
+    : theme === 'dark'
+      ? 'rgba(217, 167, 76, 0.72)'
+      : 'rgba(15, 23, 42, 0.62)'
   ctx.font = '700 22px "JetBrains Mono", monospace'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'

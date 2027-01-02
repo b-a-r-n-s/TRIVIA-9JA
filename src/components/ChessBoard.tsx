@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Chess, type Square } from 'chess.js'
 import QRCode from 'qrcode'
 import {
@@ -10,22 +10,39 @@ import {
   Grid2x2,
   Handshake,
   List,
+  MessageSquare,
+  Mic,
+  Palette,
   RefreshCw,
   RotateCcw,
   Share2,
   X,
   XCircle,
 } from 'lucide-react'
-import { api, type ChessGameRecord, type ChessMoveRecord, type SessionBundle } from '../lib/api'
+import {
+  api,
+  type BoardThemeId,
+  type ChessGameRecord,
+  type ChessMoveRecord,
+  type SessionBundle,
+} from '../lib/api'
 import { AI_LEVELS, chooseAiMove, type AiDifficulty } from '../lib/chessAi'
 import {
   computeMaterialBalance,
   detectGameOutcome,
+  getPremoveTargets,
   isPromotionMove,
   rebuildChess,
   resolveCastlingRookClick,
   resolveTimeoutOutcome,
 } from '../lib/chessRules'
+import { BOARD_THEMES, resolveBoardTheme } from '../lib/boardThemes'
+import {
+  createSpeechRecognizer,
+  isSpeechRecognitionSupported,
+  parseVoiceChessCommand,
+} from '../lib/chessVoice'
+import { getActiveVoiceSession, subscribeP2pEvents } from '../lib/webrtcVoice'
 import { sfx } from '../lib/sound'
 import type { RenderTier } from '../three/deviceTier'
 import type { CameraPreset } from '../three/PlayableChess3D'
@@ -55,13 +72,24 @@ function computeCaptured(moves: ChessMoveRecord[], chess: Chess) {
   const blackCaptured: string[] = []
   for (const m of moves) {
     if (!m.captured) continue
-    if (m.color === 'w') {
-      whiteCaptured.push(m.captured)
-    } else {
-      blackCaptured.push(m.captured)
-    }
+    if (m.color === 'w') whiteCaptured.push(m.captured)
+    else blackCaptured.push(m.captured)
   }
   return { whiteCaptured, blackCaptured, advantage: computeMaterialBalance(chess) }
+}
+
+/** Realistic human-like AI thinking delay (ms) instead of instantaneous twitch replies */
+function computeHumanAiDelay(difficulty: AiDifficulty, moveCount: number): number {
+  const baseByDiff: Record<AiDifficulty, [number, number]> = {
+    rookie: [900, 1350],
+    club: [1050, 1550],
+    tactician: [1150, 1750],
+    master: [1250, 1900],
+  }
+  const [minMs, maxMs] = baseByDiff[difficulty]
+  const openingFactor = moveCount < 6 ? 0.78 : 1
+  const raw = minMs + Math.random() * (maxMs - minMs)
+  return Math.round(raw * openingFactor)
 }
 
 export type LocalAiConfig = {
@@ -74,9 +102,14 @@ export type LocalAiConfig = {
 export function ChessBoard({
   session,
   theme,
+  boardTheme,
   tier,
   onlineGame: initialOnlineGame,
   aiConfig,
+  unreadComm = 0,
+  voiceLive = false,
+  onChangeBoardTheme,
+  onOpenComm,
   onCoinsChange,
   onSessionRefresh,
   onExit,
@@ -84,9 +117,14 @@ export function ChessBoard({
 }: {
   session: SessionBundle
   theme: 'dark' | 'light'
+  boardTheme: BoardThemeId
   tier: RenderTier
   onlineGame?: ChessGameRecord | null
   aiConfig?: LocalAiConfig | null
+  unreadComm?: number
+  voiceLive?: boolean
+  onChangeBoardTheme: (next: BoardThemeId) => void
+  onOpenComm?: () => void
   onCoinsChange: (coins: number) => void
   onSessionRefresh: () => void
   onExit: () => void
@@ -98,6 +136,7 @@ export function ChessBoard({
   const [boardView, setBoardView] = useState<'3d' | '2d'>(() => (tier === 'css' ? '2d' : '3d'))
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('iso')
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false)
+  const [showThemePicker, setShowThemePicker] = useState(false)
 
   // Local AI state
   const [localFen, setLocalFen] = useState(() => new Chess().fen())
@@ -112,6 +151,7 @@ export function ChessBoard({
   const [displayBlackMs, setDisplayBlackMs] = useState(initialOnlineGame?.live_black_time_ms ?? 180_000)
 
   const [selectedSq, setSelectedSq] = useState<Square | null>(null)
+  const [premove, setPremove] = useState<{ from: Square; to: Square } | null>(null)
   const [pendingPromo, setPendingPromo] = useState<{ from: Square; to: Square } | null>(null)
   const [flipped, setFlipped] = useState(() => {
     if (initialOnlineGame) return initialOnlineGame.black_id === session.user.id
@@ -122,13 +162,21 @@ export function ChessBoard({
   const [copiedState, setCopiedState] = useState<'code' | 'link' | 'pgn' | null>(null)
   const [qrUrl, setQrUrl] = useState<string | null>(null)
 
+  // Mobile-first Voice Command state
+  const speechSupported = useMemo(() => isSpeechRecognitionSupported(), [])
+  const [voiceListening, setVoiceListening] = useState(false)
+  const [wakeModeOn, setWakeModeOn] = useState(false)
+  const [voiceBanner, setVoiceBanner] = useState<{ text: string; tone: 'info' | 'ok' | 'warn' } | null>(null)
+
   const lastMoveCountRef = useRef<number>(initialOnlineGame?.moves?.length ?? 0)
+  const optimisticInFlightRef = useRef<boolean>(false)
   const aiRewardSentRef = useRef(false)
   const moveListRef = useRef<HTMLDivElement>(null)
+  const recognizerRef = useRef<{ start: () => void; stop: () => void } | null>(null)
+  const bannerTimerRef = useRef<number | null>(null)
 
   const currentFen = isOnline ? onlineGame?.fen || new Chess().fen() : localFen
   const moves = isOnline ? onlineGame?.moves || [] : localMoves
-  // Rebuild full move history so threefold repetition, 50-move rule, and full PGN are 100% FIDE-accurate
   const chess = useMemo(() => rebuildChess(moves, currentFen), [moves, currentFen])
   const turn = chess.turn()
 
@@ -140,12 +188,26 @@ export function ChessBoard({
         : null
     : aiConfig?.playerColor ?? 'w'
 
-  const isGameOver = isOnline ? onlineGame?.status === 'completed' || onlineGame?.status === 'abandoned' : Boolean(localOutcome)
+  const isGameOver = isOnline
+    ? onlineGame?.status === 'completed' || onlineGame?.status === 'abandoned'
+    : Boolean(localOutcome)
   const isWaiting = isOnline && onlineGame?.status === 'waiting'
   const isMyTurn = !isGameOver && !isWaiting && playerColor === turn && !aiThinking
+  const canPremove = !isGameOver && !isWaiting && playerColor !== null && !isMyTurn
+
+  const resolvedBoard = useMemo(() => resolveBoardTheme(boardTheme, theme), [boardTheme, theme])
+
+  const flashVoiceBanner = useCallback((text: string, tone: 'info' | 'ok' | 'warn' = 'info', ms = 2600) => {
+    setVoiceBanner({ text, tone })
+    if (bannerTimerRef.current !== null) window.clearTimeout(bannerTimerRef.current)
+    bannerTimerRef.current = window.setTimeout(() => setVoiceBanner(null), ms)
+  }, [])
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
+    return () => {
+      if (bannerTimerRef.current !== null) window.clearTimeout(bannerTimerRef.current)
+    }
   }, [])
 
   useEffect(() => {
@@ -167,39 +229,48 @@ export function ChessBoard({
     void QRCode.toDataURL(url, { width: 148, margin: 1 }).then(setQrUrl).catch(() => {})
   }, [isWaiting, onlineGame?.invite_code])
 
+  const fetchOnlineGame = useCallback(async () => {
+    if (!isOnline || !onlineGame?.id || optimisticInFlightRef.current) return
+    try {
+      const res = await api.chessGetGame(onlineGame.id)
+      if (optimisticInFlightRef.current) return
+      const fresh = res.game
+      const prevLen = lastMoveCountRef.current
+      const nextLen = fresh.moves?.length ?? 0
+      if (nextLen > prevLen) {
+        lastMoveCountRef.current = nextLen
+        const latest = fresh.moves[nextLen - 1]
+        const nextBoard = rebuildChess(fresh.moves, fresh.fen)
+        if (nextBoard.isCheckmate()) sfx.victory()
+        else if (nextBoard.inCheck()) sfx.chessCheck()
+        else if (latest?.captured) sfx.chessCapture()
+        else sfx.chessMove()
+      }
+      setOnlineGame(fresh)
+      setDisplayWhiteMs(fresh.live_white_time_ms)
+      setDisplayBlackMs(fresh.live_black_time_ms)
+      if (fresh.black_id === session.user.id && fresh.status === 'active' && prevLen === 0) {
+        setFlipped(true)
+      }
+      if (fresh.status === 'completed') onSessionRefresh()
+    } catch {}
+  }, [isOnline, onlineGame?.id, session.user.id, onSessionRefresh])
+
+  // Fast 550ms active PvP poll + instant WebRTC DataChannel move ping!
   useEffect(() => {
     if (!isOnline || !onlineGame?.id || onlineGame.status === 'completed' || onlineGame.status === 'abandoned') return
-    let active = true
-    const id = window.setInterval(async () => {
-      try {
-        const res = await api.chessGetGame(onlineGame.id)
-        if (!active) return
-        const fresh = res.game
-        const prevLen = lastMoveCountRef.current
-        const nextLen = fresh.moves?.length ?? 0
-        if (nextLen > prevLen) {
-          lastMoveCountRef.current = nextLen
-          const latest = fresh.moves[nextLen - 1]
-          const nextBoard = rebuildChess(fresh.moves, fresh.fen)
-          if (nextBoard.isCheckmate()) sfx.victory()
-          else if (nextBoard.inCheck()) sfx.chessCheck()
-          else if (latest?.captured) sfx.chessCapture()
-          else sfx.chessMove()
-        }
-        setOnlineGame(fresh)
-        setDisplayWhiteMs(fresh.live_white_time_ms)
-        setDisplayBlackMs(fresh.live_black_time_ms)
-        if (fresh.black_id === session.user.id && fresh.status === 'active' && prevLen === 0) {
-          setFlipped(true)
-        }
-        if (fresh.status === 'completed') onSessionRefresh()
-      } catch {}
-    }, 1200)
+    const pollMs = onlineGame.status === 'waiting' ? 1100 : 550
+    const id = window.setInterval(() => void fetchOnlineGame(), pollMs)
+    const unsub = subscribeP2pEvents(ev => {
+      if (ev.type === 'chess_move_ping' && ev.gameId === onlineGame.id) {
+        void fetchOnlineGame()
+      }
+    })
     return () => {
-      active = false
       window.clearInterval(id)
+      unsub()
     }
-  }, [isOnline, onlineGame?.id, onlineGame?.status, session.user.id, onSessionRefresh])
+  }, [isOnline, onlineGame?.id, onlineGame?.status, fetchOnlineGame])
 
   useEffect(() => {
     if (!isOnline || !onlineGame || onlineGame.status !== 'active' || !onlineGame.last_move_at) return
@@ -239,11 +310,12 @@ export function ChessBoard({
     return () => window.clearInterval(id)
   }, [isOnline, aiConfig, turn, localOutcome, chess])
 
+  // Natural human-paced AI move scheduling
   useEffect(() => {
     if (isOnline || !aiConfig || localOutcome) return
     if (turn === aiConfig.playerColor) return
     setAiThinking(true)
-    const delay = aiConfig.difficulty === 'rookie' ? 300 : 420
+    const delay = computeHumanAiDelay(aiConfig.difficulty, localMoves.length)
     const t = window.setTimeout(() => {
       const move = chooseAiMove(localMoves, aiConfig.difficulty, localFen)
       if (!move) {
@@ -308,37 +380,84 @@ export function ChessBoard({
       .catch(() => {})
   }, [isOnline, aiConfig, localOutcome, onCoinsChange])
 
+  // Compute legal targets on our turn OR premove targets on opponent's turn
   const legalTargets = useMemo(() => {
-    if (!selectedSq || !isMyTurn) return new Map<Square, boolean>()
     const map = new Map<Square, boolean>()
-    for (const m of chess.moves({ square: selectedSq, verbose: true })) {
-      map.set(m.to as Square, Boolean(m.captured))
+    if (!selectedSq) return map
+    if (isMyTurn) {
+      for (const m of chess.moves({ square: selectedSq, verbose: true })) {
+        map.set(m.to as Square, Boolean(m.captured))
+      }
+    } else if (canPremove && playerColor) {
+      for (const sq of getPremoveTargets(chess, selectedSq, playerColor)) {
+        map.set(sq, Boolean(chess.get(sq)))
+      }
     }
     return map
-  }, [chess, selectedSq, isMyTurn])
+  }, [chess, selectedSq, isMyTurn, canPremove, playerColor])
 
-  const executeMove = async (from: Square, to: Square, promotion?: 'q' | 'r' | 'b' | 'n') => {
-    setSelectedSq(null)
-    setPendingPromo(null)
-    setError(null)
+  const executeMove = useCallback(
+    async (from: Square, to: Square, promotion?: 'q' | 'r' | 'b' | 'n') => {
+      setSelectedSq(null)
+      setPendingPromo(null)
+      setPremove(null)
+      setError(null)
 
-    if (!isOnline) {
-      const next = rebuildChess(localMoves, localFen)
+      if (!isOnline) {
+        const next = rebuildChess(localMoves, localFen)
+        let applied = null
+        try {
+          applied = next.move(promotion ? { from, to, promotion } : { from, to })
+        } catch {
+          applied = null
+        }
+        if (!applied) return
+        if (next.isCheckmate()) sfx.victory()
+        else if (next.inCheck()) sfx.chessCheck()
+        else if (applied.captured) sfx.chessCapture()
+        else sfx.chessMove()
+
+        setLocalFen(next.fen())
+        setLocalMoves(prev => [
+          ...prev,
+          {
+            san: applied.san,
+            from: applied.from,
+            to: applied.to,
+            color: applied.color,
+            piece: applied.piece,
+            captured: applied.captured || null,
+          },
+        ])
+        if (aiConfig && aiConfig.incrementSeconds > 0) {
+          if (applied.color === 'w') setLocalWhiteMs(ms => ms + aiConfig.incrementSeconds * 1000)
+          else setLocalBlackMs(ms => ms + aiConfig.incrementSeconds * 1000)
+        }
+        const outcome = detectGameOutcome(next, applied.color)
+        if (outcome) setLocalOutcome(outcome)
+        return
+      }
+
+      if (!onlineGame || busyMove) return
+
+      // Optimistic local validation & 0ms instant visual animation for snappy PvP!
+      const prevSnapshot = onlineGame
+      const localCheck = rebuildChess(onlineGame.moves || [], onlineGame.fen)
       let applied = null
       try {
-        applied = next.move(promotion ? { from, to, promotion } : { from, to })
+        applied = localCheck.move(promotion ? { from, to, promotion } : { from, to })
       } catch {
         applied = null
       }
       if (!applied) return
-      if (next.isCheckmate()) sfx.victory()
-      else if (next.inCheck()) sfx.chessCheck()
+
+      if (localCheck.isCheckmate()) sfx.victory()
+      else if (localCheck.inCheck()) sfx.chessCheck()
       else if (applied.captured) sfx.chessCapture()
       else sfx.chessMove()
 
-      setLocalFen(next.fen())
-      setLocalMoves(prev => [
-        ...prev,
+      const optimisticMoves: ChessMoveRecord[] = [
+        ...(onlineGame.moves || []),
         {
           san: applied.san,
           from: applied.from,
@@ -347,67 +466,241 @@ export function ChessBoard({
           piece: applied.piece,
           captured: applied.captured || null,
         },
-      ])
-      if (aiConfig && aiConfig.incrementSeconds > 0) {
-        if (applied.color === 'w') setLocalWhiteMs(ms => ms + aiConfig.incrementSeconds * 1000)
-        else setLocalBlackMs(ms => ms + aiConfig.incrementSeconds * 1000)
+      ]
+
+      lastMoveCountRef.current = optimisticMoves.length
+      optimisticInFlightRef.current = true
+      setBusyMove(true)
+      setOnlineGame(prev =>
+        prev
+          ? {
+              ...prev,
+              fen: localCheck.fen(),
+              pgn: localCheck.pgn(),
+              moves: optimisticMoves,
+              last_move_at: new Date().toISOString(),
+            }
+          : prev,
+      )
+
+      try {
+        const res = await api.chessMove(
+          onlineGame.id,
+          promotion ? { from, to, promotion } : { from, to },
+        )
+        lastMoveCountRef.current = res.game.moves?.length ?? optimisticMoves.length
+        setOnlineGame(res.game)
+        setDisplayWhiteMs(res.game.live_white_time_ms)
+        setDisplayBlackMs(res.game.live_black_time_ms)
+        getActiveVoiceSession()?.sendP2pEvent({ type: 'chess_move_ping', gameId: onlineGame.id })
+        if (res.game.status === 'completed') onSessionRefresh()
+      } catch (err) {
+        // Roll back cleanly only if server rejected the move
+        lastMoveCountRef.current = prevSnapshot.moves?.length ?? 0
+        setOnlineGame(prevSnapshot)
+        setError(err instanceof Error ? err.message : 'Move could not be played.')
+      } finally {
+        optimisticInFlightRef.current = false
+        setBusyMove(false)
       }
-      const outcome = detectGameOutcome(next, applied.color)
-      if (outcome) setLocalOutcome(outcome)
+    },
+    [aiConfig, busyMove, isOnline, localFen, localMoves, onSessionRefresh, onlineGame],
+  )
+
+  // Auto-fire queued premove the exact millisecond our turn arrives!
+  useEffect(() => {
+    if (!isMyTurn || !premove || busyMove) return
+    const queued = premove
+    setPremove(null)
+
+    const legalFrom = chess.moves({ square: queued.from, verbose: true })
+    const match = legalFrom.find(m => m.to === queued.to)
+    if (!match) return
+
+    const promo = match.promotion ? 'q' : undefined
+    void executeMove(queued.from, queued.to, promo)
+  }, [isMyTurn, premove, busyMove, chess, executeMove])
+
+  const handleSquareClick = useCallback(
+    (sq: Square) => {
+      if (busyMove || isGameOver || isWaiting) return
+      const piece = chess.get(sq)
+
+      // Premove queueing while waiting for opponent
+      if (canPremove && playerColor) {
+        if (selectedSq && legalTargets.has(sq)) {
+          setPremove({ from: selectedSq, to: sq })
+          setSelectedSq(null)
+          sfx.click()
+          return
+        }
+        // Allow castling premove by clicking your own Rook while King is selected
+        if (selectedSq && piece && piece.color === playerColor && piece.type === 'r') {
+          const sel = chess.get(selectedSq)
+          if (sel?.type === 'k' && sel.color === playerColor) {
+            const targetCastle: Square | null =
+              playerColor === 'w' && selectedSq === 'e1'
+                ? sq === 'h1'
+                  ? 'g1'
+                  : sq === 'a1'
+                    ? 'c1'
+                    : null
+                : playerColor === 'b' && selectedSq === 'e8'
+                  ? sq === 'h8'
+                    ? 'g8'
+                    : sq === 'a8'
+                      ? 'c8'
+                      : null
+                  : null
+            if (targetCastle) {
+              setPremove({ from: selectedSq, to: targetCastle })
+              setSelectedSq(null)
+              sfx.click()
+              return
+            }
+          }
+        }
+        if (piece && piece.color === playerColor) {
+          setSelectedSq(sq === selectedSq ? null : sq)
+        } else {
+          setSelectedSq(null)
+          setPremove(null)
+        }
+        return
+      }
+
+      if (!isMyTurn) return
+
+      // Intuitive castling by clicking your own Rook while your King is selected
+      if (selectedSq) {
+        const castleTarget = resolveCastlingRookClick(chess, selectedSq, sq)
+        if (castleTarget) {
+          void executeMove(selectedSq, castleTarget)
+          return
+        }
+      }
+
+      if (selectedSq && legalTargets.has(sq)) {
+        if (isPromotionMove(chess, selectedSq, sq)) {
+          setPendingPromo({ from: selectedSq, to: sq })
+          return
+        }
+        void executeMove(selectedSq, sq)
+        return
+      }
+
+      if (piece && piece.color === playerColor) {
+        setSelectedSq(sq === selectedSq ? null : sq)
+      } else {
+        setSelectedSq(null)
+      }
+    },
+    [busyMove, canPremove, chess, executeMove, isGameOver, isMyTurn, isWaiting, legalTargets, playerColor, selectedSq],
+  )
+
+  // Process spoken chess transcript (strictly turn-locked!)
+  const handleSpokenTranscript = useCallback(
+    (transcript: string, isFinal: boolean, requireWakeWord: boolean) => {
+      if (!isMyTurn) {
+        if (!requireWakeWord && isFinal) {
+          flashVoiceBanner('Wait for your turn to issue a voice move.', 'warn')
+        }
+        return
+      }
+      const parsed = parseVoiceChessCommand(chess, transcript, { requireWakeWord })
+      if (parsed.kind === 'ignored') return
+
+      if (parsed.kind === 'move') {
+        flashVoiceBanner(`🎙 "${parsed.spoken}" → ${parsed.move.san}`, 'ok', 2200)
+        void executeMove(parsed.from, parsed.to, parsed.promotion)
+        if (!requireWakeWord) {
+          recognizerRef.current?.stop()
+        }
+      } else if (isFinal) {
+        if (parsed.kind === 'ambiguous') {
+          flashVoiceBanner(parsed.message, 'warn', 3200)
+        } else if (!requireWakeWord) {
+          flashVoiceBanner(parsed.message, 'warn', 2400)
+        }
+      }
+    },
+    [chess, executeMove, flashVoiceBanner, isMyTurn],
+  )
+
+  // Mobile-First Hold-to-Command (also supports single tap!)
+  const startHoldVoiceCommand = () => {
+    if (!speechSupported) {
+      flashVoiceBanner('Voice commands need Chrome, Edge, or Safari.', 'warn')
+      return
+    }
+    if (!isMyTurn) {
+      flashVoiceBanner('Hold 🎙 Move when it is your turn.', 'warn')
+      return
+    }
+    if (voiceListening) {
+      recognizerRef.current?.stop()
       return
     }
 
-    if (!onlineGame || busyMove) return
-    setBusyMove(true)
-    try {
-      const res = await api.chessMove(onlineGame.id, promotion ? { from, to, promotion } : { from, to })
-      lastMoveCountRef.current = res.game.moves?.length ?? 0
-      const latest = res.game.moves?.[res.game.moves.length - 1]
-      const nextBoard = rebuildChess(res.game.moves || [], res.game.fen)
-      if (nextBoard.isCheckmate()) sfx.victory()
-      else if (nextBoard.inCheck()) sfx.chessCheck()
-      else if (latest?.captured) sfx.chessCapture()
-      else sfx.chessMove()
+    // Release outbound WebRTC mic cleanly during mobile voice command so Android/iOS OS audio never collides
+    getActiveVoiceSession()?.pauseMicForVoiceCommand(true)
+    setVoiceListening(true)
+    flashVoiceBanner('🎙 Say move (e.g. "e2 to e4", "knight f3", "castle kingside")', 'info', 4500)
 
-      setOnlineGame(res.game)
-      setDisplayWhiteMs(res.game.live_white_time_ms)
-      setDisplayBlackMs(res.game.live_black_time_ms)
-      if (res.game.status === 'completed') onSessionRefresh()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Move could not be played.')
-    } finally {
-      setBusyMove(false)
+    const rec = createSpeechRecognizer({
+      continuous: false,
+      onResult: (text, isFinal) => handleSpokenTranscript(text, isFinal, false),
+      onEnd: () => {
+        setVoiceListening(false)
+        recognizerRef.current = null
+        getActiveVoiceSession()?.pauseMicForVoiceCommand(false)
+      },
+      onError: msg => {
+        flashVoiceBanner(msg, 'warn', 3000)
+        setVoiceListening(false)
+        recognizerRef.current = null
+        getActiveVoiceSession()?.pauseMicForVoiceCommand(false)
+      },
+    })
+    recognizerRef.current = rec
+    rec?.start()
+  }
+
+  const stopHoldVoiceCommand = () => {
+    if (recognizerRef.current && !wakeModeOn) {
+      recognizerRef.current.stop()
     }
   }
 
-  const handleSquareClick = (sq: Square) => {
-    if (!isMyTurn || busyMove) return
-    const piece = chess.get(sq)
-
-    // Allow intuitive castling by clicking your own Rook while your King is selected
-    if (selectedSq) {
-      const castleTarget = resolveCastlingRookClick(chess, selectedSq, sq)
-      if (castleTarget) {
-        void executeMove(selectedSq, castleTarget)
-        return
-      }
+  // Optional Hands-Free Wake-Word mode ("Move e2 to e4") — strictly ignores banter without wake word!
+  useEffect(() => {
+    if (!wakeModeOn || !speechSupported || isGameOver || isWaiting) return
+    let active = true
+    const launch = () => {
+      if (!active) return
+      const rec = createSpeechRecognizer({
+        continuous: true,
+        onResult: (text, isFinal) => {
+          if (isFinal) handleSpokenTranscript(text, true, true)
+        },
+        onEnd: () => {
+          if (active) window.setTimeout(launch, 400)
+        },
+        onError: msg => {
+          flashVoiceBanner(msg, 'warn', 3000)
+          setWakeModeOn(false)
+        },
+      })
+      recognizerRef.current = rec
+      rec?.start()
     }
-
-    if (selectedSq && legalTargets.has(sq)) {
-      if (isPromotionMove(chess, selectedSq, sq)) {
-        setPendingPromo({ from: selectedSq, to: sq })
-        return
-      }
-      void executeMove(selectedSq, sq)
-      return
+    launch()
+    return () => {
+      active = false
+      recognizerRef.current?.stop()
+      recognizerRef.current = null
     }
-
-    if (piece && piece.color === playerColor) {
-      setSelectedSq(sq === selectedSq ? null : sq)
-    } else {
-      setSelectedSq(null)
-    }
-  }
+  }, [wakeModeOn, speechSupported, isGameOver, isWaiting, handleSpokenTranscript, flashVoiceBanner])
 
   const handleOnlineAction = async (action: 'resign' | 'offer_draw' | 'accept_draw' | 'decline_draw') => {
     if (!onlineGame) return
@@ -452,7 +745,7 @@ export function ChessBoard({
         : winner === playerColor
           ? `Won by ${reason} against ${vsLabel} in ${Math.ceil(moves.length / 2)} moves!`
           : `Played a sharp ${Math.ceil(moves.length / 2)}-move match against ${vsLabel}`
-    const text = `♟️ ${outcomeText} on TRIVIA 9JA 3D Chess Studio.\n\nPlay live:`
+    const text = `♟️ ${outcomeText} on TRIVIA 9JA Chess.\n\nPlay live:`
     window.open(
       `https://x.com/intent/tweet?text=${encodeURIComponent(text)}&url=${encodeURIComponent(window.location.origin)}`,
       '_blank',
@@ -520,14 +813,14 @@ export function ChessBoard({
     return (
       <div className="panel result-card">
         <span className="eyebrow brass">
-          {onlineGame.mode === 'private' ? 'PRIVATE 3D CHESS INVITE' : 'SEEKING LIVE OPPONENT'}
+          {onlineGame.mode === 'private' ? 'PRIVATE CHESS INVITE' : 'SEEKING LIVE OPPONENT'}
         </span>
         <h2 className="h2-section" style={{ marginTop: 8 }}>
           Waiting for opponent…
         </h2>
         <p className="muted" style={{ marginTop: 8 }}>
           Time control: <strong>{onlineGame.time_control}</strong>. Share the link or QR code below—the
-          3D board launches automatically when they join.
+          board launches automatically when they join.
         </p>
 
         {onlineGame.invite_code && (
@@ -580,8 +873,23 @@ export function ChessBoard({
 
   const is3dActive = boardView === '3d' && tier !== 'css'
 
+  const board2dStyle = {
+    '--sq-light': resolvedBoard.sqLight,
+    '--sq-dark': resolvedBoard.sqDark,
+    '--sq-light-coord': resolvedBoard.sqLightCoord,
+    '--sq-dark-coord': resolvedBoard.sqDarkCoord,
+  } as React.CSSProperties
+
   return (
-    <div className="chess-immersive-stage">
+    <div
+      className="chess-immersive-stage"
+      onContextMenu={e => {
+        if (premove) {
+          e.preventDefault()
+          setPremove(null)
+        }
+      }}
+    >
       {/* FULL-VIEWPORT 3D BOARD (or Centered 2D Tactical Board) */}
       {is3dActive ? (
         <ErrorBoundary3D
@@ -600,7 +908,7 @@ export function ChessBoard({
             fallback={
               <div className="chess-2d-center">
                 <span className="muted" style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>
-                  Initializing 3D Studio Board…
+                  Initializing 3D Board…
                 </span>
               </div>
             }
@@ -608,11 +916,13 @@ export function ChessBoard({
             <PlayableChess3D
               fen={currentFen}
               theme={theme}
+              boardTheme={boardTheme}
               tier={tier}
               flipped={flipped}
               cameraPreset={cameraPreset}
               selectedSq={selectedSq}
               legalTargets={legalTargets}
+              premove={premove}
               lastMove={lastMove}
               inCheckSq={inCheckKingSq}
               onSquareClick={handleSquareClick}
@@ -621,7 +931,7 @@ export function ChessBoard({
         </ErrorBoundary3D>
       ) : (
         <div className="chess-2d-center">
-          <div className="chess-board-wrap chess-2d-sized">
+          <div className="chess-board-wrap chess-2d-sized" style={board2dStyle}>
             <div className="chess-board-grid" role="grid" aria-label="2D Tactical Chessboard">
               {displayRanks.map((rank, rIdx) =>
                 displayFiles.map((file, fIdx) => {
@@ -629,6 +939,7 @@ export function ChessBoard({
                   const isDarkSq = (FILES.indexOf(file) + Number(rank)) % 2 === 1
                   const piece = chess.get(sq)
                   const isSelected = selectedSq === sq
+                  const isPremoveSq = premove && (premove.from === sq || premove.to === sq)
                   const isLast = lastMove && (lastMove.from === sq || lastMove.to === sq)
                   const isCheckSq = inCheckKingSq === sq
                   const isLegal = legalTargets.has(sq)
@@ -639,8 +950,8 @@ export function ChessBoard({
                       key={sq}
                       type="button"
                       className={`chess-square ${isDarkSq ? 'dark' : ''} ${isLast ? 'last-move' : ''} ${
-                        isSelected ? 'selected' : ''
-                      } ${isCheckSq ? 'in-check' : ''}`}
+                        isPremoveSq ? 'premove-sq' : ''
+                      } ${isSelected ? 'selected' : ''} ${isCheckSq ? 'in-check' : ''}`}
                       onClick={() => handleSquareClick(sq)}
                       aria-label={`Square ${sq}`}
                     >
@@ -658,17 +969,50 @@ export function ChessBoard({
         </div>
       )}
 
+      {/* Voice Command Live Transcript / Premove Status Floating Banner */}
+      {(voiceBanner || premove) && (
+        <div className="chess-status-toast-wrap">
+          {voiceBanner && (
+            <div className={`chess-toast tone-${voiceBanner.tone}`}>{voiceBanner.text}</div>
+          )}
+          {premove && (
+            <button
+              type="button"
+              className="chess-toast tone-premove"
+              onClick={() => setPremove(null)}
+            >
+              Premove {premove.from}→{premove.to} · Tap to cancel
+            </button>
+          )}
+        </div>
+      )}
+
       {/* FLOATING HUD: Top-Left Back + Opponent Clock */}
       <div className="hud-top-left">
-        <button type="button" className="hud-pill-btn" onClick={onExit}>
-          <ArrowLeft size={15} /> Lobby
-        </button>
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <button type="button" className="hud-pill-btn" onClick={onExit}>
+            <ArrowLeft size={15} /> Lobby
+          </button>
+
+          {onOpenComm && (
+            <button
+              type="button"
+              className={`hud-pill-btn ${voiceLive ? 'hud-voice-active' : ''}`}
+              onClick={onOpenComm}
+              aria-label="Open match chat and voice"
+            >
+              <MessageSquare size={14} />
+              <span>Chat</span>
+              {unreadComm > 0 && <span className="badge-dot">{unreadComm}</span>}
+            </button>
+          )}
+        </div>
 
         <div className={`hud-player-card ${!isGameOver && turn === topColor ? 'active-turn' : ''}`}>
           <div className="avatar-circle">{renderAvatar(topPlayer.avatar)}</div>
           <div className="hud-player-info">
             <strong>
-              {topPlayer.name} {aiThinking && topColor !== playerColor ? '· …' : ''}
+              {topPlayer.name} {aiThinking && topColor !== playerColor ? '· thinking…' : ''}
             </strong>
             <small>
               {topPlayer.sub}
@@ -692,7 +1036,7 @@ export function ChessBoard({
         </div>
       </div>
 
-      {/* FLOATING HUD: Bottom-Left Your Clock + Mobile Sheet Trigger */}
+      {/* FLOATING HUD: Bottom-Left Your Clock + Mobile-First Thumb Voice Move Button + Moves Drawer */}
       <div className="hud-bottom-left">
         <div className={`hud-player-card ${!isGameOver && turn === bottomColor ? 'active-turn' : ''}`}>
           <div className="avatar-circle">{renderAvatar(bottomPlayer.avatar)}</div>
@@ -719,6 +1063,24 @@ export function ChessBoard({
           )}
         </div>
 
+        {speechSupported && !isGameOver && (
+          <button
+            type="button"
+            className={`hud-pill-btn voice-cmd-thumb ${voiceListening ? 'listening' : ''}`}
+            onPointerDown={e => {
+              e.preventDefault()
+              startHoldVoiceCommand()
+            }}
+            onPointerUp={() => stopHoldVoiceCommand()}
+            onPointerCancel={() => stopHoldVoiceCommand()}
+            title="Hold or tap to speak a chess move (e.g. 'e2 to e4', 'knight f3')"
+            aria-label="Hold to speak chess move"
+          >
+            <Mic size={15} />
+            <span>{voiceListening ? 'Listening…' : 'Move'}</span>
+          </button>
+        )}
+
         <button
           type="button"
           className="hud-pill-btn mobile-moves-trigger"
@@ -729,7 +1091,7 @@ export function ChessBoard({
         </button>
       </div>
 
-      {/* FLOATING HUD: Top-Right Camera Presets & 3D/2D Switch */}
+      {/* FLOATING HUD: Top-Right Camera Presets, Board Design Picker & Flip */}
       <div className="hud-top-right">
         <div className="view-mode-switch" role="group" aria-label="Camera angle">
           {tier !== 'css' && (
@@ -775,10 +1137,53 @@ export function ChessBoard({
           </button>
         </div>
 
+        <button
+          type="button"
+          className="hud-pill-btn"
+          onClick={() => setShowThemePicker(v => !v)}
+          title="Customize your personal board design"
+          aria-label="Board design"
+        >
+          <Palette size={14} />
+        </button>
+
         <button type="button" className="hud-pill-btn" onClick={() => setFlipped(f => !f)} title="Flip Board">
-          <RefreshCw size={14} /> Flip
+          <RefreshCw size={14} />
         </button>
       </div>
+
+      {/* Personal Board Design Popover (only changes YOUR view!) */}
+      {showThemePicker && (
+        <div className="board-theme-popover">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+            <span className="eyebrow">YOUR BOARD STYLE</span>
+            <button type="button" className="icon-btn" style={{ width: 26, height: 26 }} onClick={() => setShowThemePicker(false)}>
+              <X size={13} />
+            </button>
+          </div>
+          <div className="board-swatch-grid">
+            {BOARD_THEMES.map(bt => (
+              <button
+                key={bt.id}
+                type="button"
+                className={`board-swatch-btn ${boardTheme === bt.id ? 'active' : ''}`}
+                onClick={() => {
+                  onChangeBoardTheme(bt.id)
+                  setShowThemePicker(false)
+                }}
+              >
+                <span className="board-swatch-preview" aria-hidden="true">
+                  <i style={{ background: bt.swatchLight }} />
+                  <i style={{ background: bt.swatchDark }} />
+                  <i style={{ background: bt.swatchDark }} />
+                  <i style={{ background: bt.swatchLight }} />
+                </span>
+                <span>{bt.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* FLOATING HUD: Right Move Tape & Actions (slide-up drawer on mobile <= 980px) */}
       <aside className={`hud-right-rail ${mobileSheetOpen || isGameOver ? 'mobile-open' : ''}`}>
@@ -841,7 +1246,7 @@ export function ChessBoard({
         ) : (
           <div className="hud-glass-card">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span className="eyebrow">{isMyTurn ? 'YOUR MOVE' : 'WAITING'}</span>
+              <span className="eyebrow">{isMyTurn ? 'YOUR MOVE' : 'OPPONENT TURN'}</span>
               <span className="pillar-tag brass" style={{ fontSize: 10 }}>
                 {isOnline ? onlineGame?.time_control : AI_LEVELS[aiConfig!.difficulty].label}
               </span>
@@ -850,9 +1255,19 @@ export function ChessBoard({
               {chess.inCheck()
                 ? `${turn === 'w' ? 'White' : 'Black'} in check!`
                 : isMyTurn
-                  ? 'Click any piece to lift & move.'
-                  : 'Engine calculating…'}
+                  ? 'Tap a piece or hold 🎙 Move.'
+                  : 'Tap a piece to queue a premove.'}
             </p>
+            {speechSupported && (
+              <label className="wake-toggle-row">
+                <input
+                  type="checkbox"
+                  checked={wakeModeOn}
+                  onChange={e => setWakeModeOn(e.target.checked)}
+                />
+                <span>Hands-free wake word (&ldquo;Move …&rdquo;)</span>
+              </label>
+            )}
             {isOnline && onlineGame?.draw_offer_by && onlineGame.draw_offer_by !== session.user.id && (
               <div className="alert alert-info" style={{ marginTop: 10, padding: 10 }}>
                 <strong style={{ fontSize: 12 }}>Draw offered</strong>
@@ -941,10 +1356,6 @@ export function ChessBoard({
           </div>
         )}
       </aside>
-
-      {is3dActive && (
-        <span className="chess-bottom-hint">Drag to orbit · Click piece to lift &amp; move</span>
-      )}
 
       {pendingPromo && playerColor && (
         <div

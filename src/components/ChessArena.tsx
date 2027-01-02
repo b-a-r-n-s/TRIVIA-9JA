@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react'
-import { ArrowRight, Bot, ChevronDown, ChevronUp, Crown, Link2, Swords, Users } from 'lucide-react'
+import { ArrowRight, Bot, ChevronDown, ChevronUp, Crown, Link2, Palette, Swords, Users } from 'lucide-react'
 import {
   api,
   type ActivePlayer,
+  type BoardThemeId,
   type ChessGameRecord,
   type OpenChessGame,
   type SessionBundle,
 } from '../lib/api'
+import { BOARD_THEMES } from '../lib/boardThemes'
 import { AI_LEVELS, type AiDifficulty } from '../lib/chessAi'
 import { ChessBoard, type LocalAiConfig } from './ChessBoard'
 import { renderAvatar } from './ChessPieces'
@@ -28,11 +30,17 @@ const AI_TIME_CONTROLS = [
 export function ChessArena({
   session,
   theme,
+  boardTheme,
   tier,
   initialInviteCode,
   initialTargetUserId,
   autoQuickMatch,
   exitMatchSignal,
+  unreadComm = 0,
+  voiceLive = false,
+  onChangeBoardTheme,
+  onActiveRoomChange,
+  onOpenComm,
   onClearAutoActions,
   onCoinsChange,
   onSessionRefresh,
@@ -40,11 +48,17 @@ export function ChessArena({
 }: {
   session: SessionBundle
   theme: 'dark' | 'light'
+  boardTheme: BoardThemeId
   tier: import('../three/deviceTier').RenderTier
   initialInviteCode?: string | null
   initialTargetUserId?: string | null
   autoQuickMatch?: boolean
   exitMatchSignal?: number
+  unreadComm?: number
+  voiceLive?: boolean
+  onChangeBoardTheme: (next: BoardThemeId) => void
+  onActiveRoomChange?: (room: { id: string; label: string } | null) => void
+  onOpenComm?: () => void
   onClearAutoActions: () => void
   onCoinsChange: (coins: number) => void
   onSessionRefresh: () => void
@@ -95,6 +109,16 @@ export function ChessArena({
     onInMatchChange?.(Boolean(activeOnlineGame || activeAiConfig))
     return () => onInMatchChange?.(false)
   }, [activeOnlineGame, activeAiConfig, onInMatchChange])
+
+  // Sync live online chess room into core CommHub for match text + full-duplex voice
+  useEffect(() => {
+    if (activeOnlineGame) {
+      onActiveRoomChange?.({ id: `chess:${activeOnlineGame.id}`, label: 'Chess Match Chat' })
+    } else {
+      onActiveRoomChange?.(null)
+    }
+    return () => onActiveRoomChange?.(null)
+  }, [activeOnlineGame?.id, onActiveRoomChange])
 
   useEffect(() => {
     if (activeOnlineGame || activeAiConfig) return
@@ -218,8 +242,13 @@ export function ChessArena({
         key={activeOnlineGame.id}
         session={session}
         theme={theme}
+        boardTheme={boardTheme}
         tier={tier}
         onlineGame={activeOnlineGame}
+        unreadComm={unreadComm}
+        voiceLive={voiceLive}
+        onChangeBoardTheme={onChangeBoardTheme}
+        onOpenComm={onOpenComm}
         onCoinsChange={onCoinsChange}
         onSessionRefresh={onSessionRefresh}
         onExit={() => {
@@ -236,8 +265,13 @@ export function ChessArena({
         key={`ai-${aiSessionKey}`}
         session={session}
         theme={theme}
+        boardTheme={boardTheme}
         tier={tier}
         aiConfig={activeAiConfig}
+        unreadComm={unreadComm}
+        voiceLive={voiceLive}
+        onChangeBoardTheme={onChangeBoardTheme}
+        onOpenComm={onOpenComm}
         onCoinsChange={onCoinsChange}
         onSessionRefresh={onSessionRefresh}
         onStartNewAi={cfg => startAiGame(cfg)}
@@ -260,10 +294,26 @@ export function ChessArena({
             Play Chess.
           </h1>
         </div>
-        <span className="pillar-tag brass">
-          <Crown size={12} style={{ marginRight: 5, verticalAlign: '-1px' }} />
-          {session.progress.chess_elo} ELO
-        </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <label className="board-picker-pill" title="Your personal board design">
+            <Palette size={13} />
+            <select
+              aria-label="Personal board design"
+              value={boardTheme}
+              onChange={e => onChangeBoardTheme(e.target.value as BoardThemeId)}
+            >
+              {BOARD_THEMES.map(bt => (
+                <option key={bt.id} value={bt.id}>
+                  {bt.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <span className="pillar-tag brass">
+            <Crown size={12} style={{ marginRight: 5, verticalAlign: '-1px' }} />
+            {session.progress.chess_elo} ELO
+          </span>
+        </div>
       </div>
 
       {/* Clean 2-tab mode switcher — keeps the screen focused and uncluttered */}
