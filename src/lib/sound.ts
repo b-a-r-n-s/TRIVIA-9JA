@@ -47,9 +47,27 @@ export const sfx = {
     tone(520, 0.045, 'triangle', 0.04)
   },
   correct() {
-    tone(523.25, 0.12, 'triangle', 0.08, 0)
-    tone(659.25, 0.14, 'triangle', 0.08, 0.07)
-    tone(783.99, 0.22, 'triangle', 0.09, 0.14)
+    tone(523.25, 0.11, 'triangle', 0.08, 0)
+    tone(659.25, 0.13, 'triangle', 0.08, 0.06)
+    tone(783.99, 0.2, 'triangle', 0.09, 0.12)
+  },
+  streak(combo: number) {
+    // Rising pentatonic pitch per streak level for instant arcade dopamine hit
+    const scale = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.5]
+    const root = scale[Math.min(Math.max(combo - 1, 0), scale.length - 1)]
+    tone(root, 0.1, 'triangle', 0.085, 0)
+    tone(root * 1.25, 0.12, 'triangle', 0.09, 0.055)
+    tone(root * 1.5, 0.22, 'sine', 0.095, 0.11)
+    if (combo >= 3) {
+      tone(root * 2, 0.24, 'sine', 0.06, 0.16)
+    }
+  },
+  tick() {
+    tone(880, 0.032, 'sine', 0.03, 0)
+  },
+  timeout() {
+    tone(196, 0.16, 'sawtooth', 0.055, 0)
+    tone(146.83, 0.26, 'sawtooth', 0.06, 0.12)
   },
   wrong() {
     tone(220, 0.14, 'sawtooth', 0.05, 0)

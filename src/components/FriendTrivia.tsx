@@ -8,11 +8,13 @@ export function FriendTrivia({
   userId,
   initialCode,
   onCoinsChange,
+  onActiveRoomChange,
   onExit,
 }: {
   userId: string
   initialCode?: string | null
   onCoinsChange: (coins: number) => void
+  onActiveRoomChange?: (room: { id: string; label: string } | null) => void
   onExit: () => void
 }) {
   const storageKey = `trivia9ja.friendMatch:${userId}`
@@ -32,6 +34,15 @@ export function FriendTrivia({
   const startedRef = useRef<string | null>(null)
   const finishingRef = useRef(false)
   const timerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    if (challenge && challenge.status !== 'cancelled') {
+      onActiveRoomChange?.({ id: `trivia:${challenge.id}`, label: 'Trivia Match Chat' })
+    } else {
+      onActiveRoomChange?.(null)
+    }
+    return () => onActiveRoomChange?.(null)
+  }, [challenge?.id, challenge?.status, onActiveRoomChange])
 
   const saveChallenge = (next: FriendChallenge) => {
     setChallenge(next)

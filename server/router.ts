@@ -13,6 +13,7 @@ import {
 } from './auth.js'
 import * as trivia from './trivia.js'
 import * as chess from './chess.js'
+import * as social from './social.js'
 
 async function readJsonBody(req: IncomingMessage): Promise<any> {
   // Vercel may pre-parse req.body
@@ -272,12 +273,17 @@ export async function handleApiRequest(req: IncomingMessage, res: ServerResponse
         body.theme && ['dark', 'light', 'system'].includes(body.theme)
           ? body.theme
           : session.profile.theme
+      const allowedBoards = ['auto', 'obsidian', 'walnut', 'emerald', 'midnight', 'gallery']
+      const boardTheme =
+        body.board_theme && allowedBoards.includes(String(body.board_theme))
+          ? String(body.board_theme)
+          : session.profile.board_theme || 'auto'
 
       await query(
         `UPDATE profiles
-         SET display_name = $1, avatar_url = $2, age = $3, bio = $4, theme = $5, updated_at = now()
-         WHERE user_id = $6`,
-        [displayName, avatarUrl, age, bio, theme, session.user.id],
+         SET display_name = $1, avatar_url = $2, age = $3, bio = $4, theme = $5, board_theme = $6, updated_at = now()
+         WHERE user_id = $7`,
+        [displayName, avatarUrl, age, bio, theme, boardTheme, session.user.id],
       )
       const updated = await loadSessionBundle(session.user.id)
       return sendJson(res, 200, updated)
@@ -458,6 +464,34 @@ export async function handleApiRequest(req: IncomingMessage, res: ServerResponse
       if (sub === 'action' && method === 'POST') {
         const body = await readJsonBody(req)
         return sendJson(res, 200, await chess.performChessAction(session, gameId, body.action))
+      }
+    }
+
+    // ==================== CORE TEXT CHAT & FULL-DUPLEX WEBRTC VOICE ====================
+    const chatMatch = pathname.match(/^\/api\/chat\/([^/]+)$/)
+    if (chatMatch) {
+      const roomId = chatMatch[1]
+      if (method === 'GET') {
+        const after = parsedUrl.searchParams.get('after')
+        return sendJson(res, 200, await social.getChatRoom(session, roomId, after))
+      }
+      if (method === 'POST') {
+        const body = await readJsonBody(req)
+        return sendJson(res, 200, await social.postChatMessage(session, roomId, body))
+      }
+    }
+
+    const rtcMatch = pathname.match(/^\/api\/rtc\/([^/]+)$/)
+    if (rtcMatch) {
+      const roomId = rtcMatch[1]
+      if (method === 'GET') {
+        const afterId = Number(parsedUrl.searchParams.get('after_id') || 0)
+        const inVoice = parsedUrl.searchParams.get('in_voice') === '1'
+        return sendJson(res, 200, await social.pollRtcSignals(session, roomId, afterId, inVoice))
+      }
+      if (method === 'POST') {
+        const body = await readJsonBody(req)
+        return sendJson(res, 200, await social.handleRtcAction(session, roomId, body))
       }
     }
 

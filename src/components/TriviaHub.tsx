@@ -2,16 +2,16 @@ import { ArrowRight, Brain, Check, Lock, Play, Trophy, Users } from 'lucide-reac
 import type { SessionBundle } from '../lib/api'
 
 const LEVEL_THEMES = [
-  'Naija Foundations',
-  'Culture & Cities',
-  'History & Leaders',
-  'Geography & Heritage',
-  'Civics & Economy',
-  'Science & Innovation',
-  'Pre-Colonial Empires',
-  'Global Impact & Sports',
-  'Constitutional Era',
-  'Grandmaster Naija',
+  'Street IQ & Viral Naija',
+  'Football Fever',
+  'Afrobeats & Nollywood',
+  'Money, Hustle & Tech',
+  'Lagos to Abuja',
+  'Wild History & Twists',
+  'Food, Slang & Chaos',
+  'Naija Gone Global',
+  'Rapid Brain Twisters',
+  'Oga Boss Grandmaster',
 ]
 
 export function TriviaHub({
@@ -31,12 +31,12 @@ export function TriviaHub({
     <div>
       <div className="section-header" style={{ marginBottom: 8, flexWrap: 'wrap' }}>
         <div>
-          <span className="eyebrow">TRIVIA 9JA</span>
+          <span className="eyebrow">TRIVIA BLITZ</span>
           <h1 className="h2-section" style={{ marginTop: 4 }}>
             Pick a mode.
           </h1>
         </div>
-        <span className="pillar-tag emerald">ENGLISH</span>
+        <span className="pillar-tag emerald">12s / Q · STREAK COMBOS</span>
       </div>
 
       <div className="mode-tabs-grid">
@@ -47,10 +47,10 @@ export function TriviaHub({
         >
           <div className="pillar-head" style={{ width: '100%' }}>
             <Brain size={20} color="var(--emerald-hi)" />
-            <span className="pillar-tag emerald">2 MIN · 10 Qs</span>
+            <span className="pillar-tag emerald">12s FUSE · 10 Qs</span>
           </div>
-          <h3>Solo</h3>
-          <p>10 progressive levels across Nigerian history, culture, and science. Score 6/10+ to advance.</p>
+          <h3>Solo Blitz</h3>
+          <p>10 rapid-fire tiers from Afrobeats & football to brain twisters. Stack speed & streak multipliers.</p>
           <span style={{ color: 'var(--emerald-hi)', fontWeight: 700, fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 'auto' }}>
             Level {Math.min(current_level, 10)} <ArrowRight size={14} />
           </span>
@@ -59,10 +59,10 @@ export function TriviaHub({
         <button type="button" className="mode-tile" onClick={onPlayCommunity}>
           <div className="pillar-head" style={{ width: '100%' }}>
             <Trophy size={20} color="var(--brass)" />
-            <span className="pillar-tag brass">3 MIN · RANKED</span>
+            <span className="pillar-tag brass">RANKED BLITZ</span>
           </div>
           <h3>Community</h3>
-          <p>10 randomized questions against the clock. Your best run sets your spot on the leaderboard.</p>
+          <p>10 fast-draw wildcards against the clock. Chain streaks and claim the leaderboard top spot.</p>
           <span style={{ color: 'var(--brass-hi)', fontWeight: 700, fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 'auto' }}>
             Start Ranked <ArrowRight size={14} />
           </span>
@@ -74,7 +74,7 @@ export function TriviaHub({
             <span className="pillar-tag">90 SEC · 1v1</span>
           </div>
           <h3>Friend Match</h3>
-          <p>Send a code or QR link. Same questions, 90 seconds—highest score wins +30 coins.</p>
+          <p>Send a code or QR link. Same questions, 90 seconds—highest score takes +30 coins.</p>
           <span style={{ color: 'var(--ink)', fontWeight: 700, fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 'auto' }}>
             Create or Join <ArrowRight size={14} />
           </span>
@@ -85,13 +85,13 @@ export function TriviaHub({
       <section className="panel">
         <div className="section-header">
           <div>
-            <span className="eyebrow">SOLO PROGRESSION</span>
+            <span className="eyebrow">SOLO TIERS</span>
             <h2 className="h3-card" style={{ marginTop: 4 }}>
-              10 Levels of Nigerian Knowledge
+              10 Levels of Naija Blitz
             </h2>
           </div>
           <span className="muted" style={{ fontSize: 13, fontFamily: 'var(--font-mono)' }}>
-            {levels_completed} / 10 COMPLETED
+            {levels_completed} / 10 CLEARED
           </span>
         </div>
 

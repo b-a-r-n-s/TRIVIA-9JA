@@ -44,10 +44,53 @@ export async function ensureSchema(): Promise<void> {
     )
     if (!check.rows[0]?.exists) {
       await pool.query(SCHEMA_SQL)
+    } else {
+      await pool.query(`
+        ALTER TABLE profiles ADD COLUMN IF NOT EXISTS board_theme TEXT NOT NULL DEFAULT 'auto';
+        CREATE TABLE IF NOT EXISTS chat_messages (
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          room_id TEXT NOT NULL,
+          sender_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          body TEXT NOT NULL,
+          kind TEXT NOT NULL DEFAULT 'text' CHECK (kind IN ('text', 'reaction', 'system')),
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE INDEX IF NOT EXISTS idx_chat_messages_room ON chat_messages (room_id, created_at DESC);
+        CREATE TABLE IF NOT EXISTS voice_participants (
+          room_id TEXT NOT NULL,
+          user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          muted BOOLEAN NOT NULL DEFAULT false,
+          joined_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+          last_ping_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+          PRIMARY KEY (room_id, user_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_voice_participants_room ON voice_participants (room_id, last_ping_at DESC);
+        CREATE TABLE IF NOT EXISTS rtc_signals (
+          id BIGSERIAL PRIMARY KEY,
+          room_id TEXT NOT NULL,
+          sender_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          target_id UUID REFERENCES users(id) ON DELETE CASCADE,
+          kind TEXT NOT NULL CHECK (kind IN ('join', 'leave', 'offer', 'answer', 'ice')),
+          payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE INDEX IF NOT EXISTS idx_rtc_signals_room ON rtc_signals (room_id, id ASC);
+      `)
     }
     const qCount = await pool.query<{ cnt: number }>(`SELECT count(*)::int AS cnt FROM questions`)
     if ((qCount.rows[0]?.cnt ?? 0) === 0) {
       await pool.query(SEED_SQL)
+    } else {
+      // Auto-upgrade legacy v1 textbook bank to v2 high-voltage bank without breaking foreign keys
+      const v2Check = await pool.query<{ cnt: number }>(
+        `SELECT count(*)::int AS cnt FROM questions
+         WHERE prompt = 'Which Afrobeats track became the first African song to cross 1 billion streams on Spotify?'
+           AND active = true`,
+      )
+      if ((v2Check.rows[0]?.cnt ?? 0) === 0) {
+        await pool.query(`UPDATE questions SET active = false WHERE language = 'en'`)
+        await pool.query(SEED_SQL)
+      }
     }
   })().catch(err => {
     schemaReadyPromise = null

@@ -9,6 +9,8 @@ export type PlayerUser = {
   is_guest: boolean
 }
 
+export type BoardThemeId = 'auto' | 'obsidian' | 'walnut' | 'emerald' | 'midnight' | 'gallery'
+
 export type PlayerProfile = {
   user_id: string
   display_name: string
@@ -17,7 +19,39 @@ export type PlayerProfile = {
   age: number | null
   bio: string
   theme: 'dark' | 'light' | 'system'
+  board_theme?: BoardThemeId
   preferred_language: LanguageCode
+}
+
+export type ChatMessage = {
+  id: string
+  room_id: string
+  sender_id: string
+  sender_name: string
+  sender_avatar: string
+  body: string
+  kind: 'text' | 'reaction' | 'system'
+  created_at: string
+  is_self: boolean
+}
+
+export type VoicePeer = {
+  user_id: string
+  display_name: string
+  avatar_url: string
+  muted: boolean
+  joined_at: string
+  is_self: boolean
+}
+
+export type RtcSignalRecord = {
+  id: number
+  room_id: string
+  sender_id: string
+  target_id: string | null
+  kind: 'join' | 'leave' | 'offer' | 'answer' | 'ice'
+  payload: Record<string, any>
+  created_at: string
 }
 
 export type PlayerProgress = {
@@ -204,6 +238,7 @@ export const api = {
     age?: number | null
     bio?: string
     theme?: 'dark' | 'light' | 'system'
+    board_theme?: BoardThemeId
   }) => apiFetch<SessionBundle>('/api/profile', { method: 'PUT', body: JSON.stringify(body) }),
 
   heartbeat: (status: 'online' | 'seeking' | 'in_game' = 'online') =>
@@ -225,12 +260,17 @@ export const api = {
     attempt_id?: string
     answer: string
     idempotency_key: string
+    streak?: number
+    response_ms?: number
   }) =>
     apiFetch<{
       correct: boolean
       correct_answer: string
       explanation: string | null
       duplicate: boolean
+      speed_tier?: 'lightning' | 'fast' | 'normal'
+      speed_bonus?: number
+      streak_bonus?: number
       coins_awarded: number
       coins_remaining: number
     }>('/api/trivia/answer', { method: 'POST', body: JSON.stringify(body) }),
@@ -387,4 +427,49 @@ export const api = {
     }),
 
   chessLeaderboard: () => apiFetch<{ entries: ChessLeaderboardEntry[] }>('/api/chess/leaderboard'),
+
+  // Core Text Chat & WebRTC Full-Duplex Voice Signaling
+  chatGet: (roomId: string, afterIso?: string | null) => {
+    const qs = afterIso ? `?after=${encodeURIComponent(afterIso)}` : ''
+    return apiFetch<{
+      room_id: string
+      messages: ChatMessage[]
+      voice_peers: VoicePeer[]
+      server_now: string
+    }>(`/api/chat/${encodeURIComponent(roomId)}${qs}`)
+  },
+
+  chatSend: (roomId: string, body: string, kind: 'text' | 'reaction' = 'text') =>
+    apiFetch<{ message: ChatMessage }>(`/api/chat/${encodeURIComponent(roomId)}`, {
+      method: 'POST',
+      body: JSON.stringify({ body, kind }),
+    }),
+
+  rtcPoll: (roomId: string, afterId: number, inVoice: boolean) =>
+    apiFetch<{
+      room_id: string
+      voice_peers: VoicePeer[]
+      signals: RtcSignalRecord[]
+      last_signal_id: number
+    }>(`/api/rtc/${encodeURIComponent(roomId)}?after_id=${afterId}&in_voice=${inVoice ? '1' : '0'}`),
+
+  rtcAction: (
+    roomId: string,
+    body: {
+      action: 'join' | 'leave' | 'mute' | 'signal'
+      muted?: boolean
+      target_id?: string | null
+      kind?: 'offer' | 'answer' | 'ice'
+      payload?: Record<string, unknown>
+    },
+  ) =>
+    apiFetch<{
+      ok: boolean
+      voice_peers?: VoicePeer[]
+      signals?: RtcSignalRecord[]
+      last_signal_id?: number
+    }>(`/api/rtc/${encodeURIComponent(roomId)}`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 }

@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS profiles (
   age INT CHECK (age IS NULL OR (age >= 13 AND age <= 100)),
   bio TEXT DEFAULT '',
   theme TEXT NOT NULL DEFAULT 'dark' CHECK (theme IN ('dark', 'light', 'system')),
+  board_theme TEXT NOT NULL DEFAULT 'auto',
   preferred_language TEXT NOT NULL DEFAULT 'en' CHECK (preferred_language IN ('en', 'ha', 'yo', 'ig')),
   presence_status TEXT NOT NULL DEFAULT 'online' CHECK (presence_status IN ('online', 'seeking', 'in_game', 'offline')),
   last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -187,3 +188,40 @@ CREATE TABLE IF NOT EXISTS chess_games (
 
 CREATE INDEX IF NOT EXISTS idx_chess_games_lobby ON chess_games (status, mode, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_chess_games_players ON chess_games (white_id, black_id, updated_at DESC);
+
+-- 11. Core App-Wide Text Chat (Global Lounge, Chess Match Rooms, Trivia Rooms, Private Voice Rooms)
+CREATE TABLE IF NOT EXISTS chat_messages (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  room_id TEXT NOT NULL,
+  sender_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  body TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'text' CHECK (kind IN ('text', 'reaction', 'system')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_messages_room ON chat_messages (room_id, created_at DESC);
+
+-- 12. Full-Duplex WebRTC Voice Presence & Signaling (Zero-API-Key P2P Voice)
+CREATE TABLE IF NOT EXISTS voice_participants (
+  room_id TEXT NOT NULL,
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  muted BOOLEAN NOT NULL DEFAULT false,
+  joined_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_ping_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (room_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_voice_participants_room ON voice_participants (room_id, last_ping_at DESC);
+
+CREATE TABLE IF NOT EXISTS rtc_signals (
+  id BIGSERIAL PRIMARY KEY,
+  room_id TEXT NOT NULL,
+  sender_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  target_id UUID REFERENCES users(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('join', 'leave', 'offer', 'answer', 'ice')),
+  payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_rtc_signals_room ON rtc_signals (room_id, id ASC);
+
