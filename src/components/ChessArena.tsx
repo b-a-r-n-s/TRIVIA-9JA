@@ -110,14 +110,9 @@ export function ChessArena({
     return () => onInMatchChange?.(false)
   }, [activeOnlineGame, activeAiConfig, onInMatchChange])
 
-  // Sync live online chess room into core CommHub for match text + full-duplex voice
+  // Live chess matches use their own dedicated MatchCommPanel (never mixed with Lounge/Private)
   useEffect(() => {
-    if (activeOnlineGame) {
-      onActiveRoomChange?.({ id: `chess:${activeOnlineGame.id}`, label: 'Chess Match Chat' })
-    } else {
-      onActiveRoomChange?.(null)
-    }
-    return () => onActiveRoomChange?.(null)
+    onActiveRoomChange?.(null)
   }, [activeOnlineGame?.id, onActiveRoomChange])
 
   useEffect(() => {
@@ -367,11 +362,11 @@ export function ChessArena({
               onClick={() => void handleQuickMatch(onlineTc)}
               style={{ alignSelf: 'end' }}
             >
-              <Swords size={16} /> {busy ? 'Matching…' : 'Quick Match'}
+              <Swords size={16} /> {busy ? 'Finding opponent…' : 'Random Match'}
             </button>
           </div>
 
-          {/* Collapsible Private Invite / Join Code section */}
+          {/* Optional Private Invite / Join Code (never forced) */}
           <div className="collapsible-bar">
             <button
               type="button"
@@ -379,7 +374,7 @@ export function ChessArena({
               onClick={() => setShowInviteBox(v => !v)}
             >
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-                <Link2 size={14} /> Private link or invite code
+                <Link2 size={14} /> Play a Friend (Invite Code)
               </span>
               {showInviteBox ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
             </button>
@@ -454,7 +449,7 @@ export function ChessArena({
 
             {othersOnline.length === 0 ? (
               <p className="muted" style={{ fontSize: 13, margin: 0 }}>
-                No one else is waiting right now. Start a <strong>Quick Match</strong> or switch to{' '}
+                No one else is waiting right now. Start a <strong>Random Match</strong> or switch to{' '}
                 <strong>vs Computer</strong>.
               </p>
             ) : (

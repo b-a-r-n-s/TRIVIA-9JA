@@ -2,6 +2,7 @@ import type { Chess, Move, Square } from 'chess.js'
 
 export type VoiceAccent = 'en-NG' | 'en-GB' | 'en-US' | 'auto'
 export type VoiceSensitivity = 'adaptive' | 'strict'
+export type VoicePace = 'standard' | 'patient'
 
 export type VoiceParseResult =
   | {
@@ -13,9 +14,23 @@ export type VoiceParseResult =
       spoken: string
       fuzzy?: boolean
     }
+  | { kind: 'cancel'; spoken: string }
   | { kind: 'ambiguous'; candidates: Move[]; message: string; spoken: string }
   | { kind: 'ignored'; reason: string; spoken: string }
   | { kind: 'nomatch'; message: string; spoken: string }
+
+const HESITATION_FILLERS = new Set(['uh', 'uhh', 'um', 'umm', 'erm', 'er', 'hmm', 'hm', 'ahh', 'ah'])
+
+const STUTTER_PIECE_PREFIX: Record<string, string> = {
+  p: 'pawn',
+  n: 'knight',
+  k: 'king',
+  b: 'bishop',
+  r: 'rook',
+  q: 'queen',
+}
+
+const CORRECTION_WORDS = new Set(['no', 'wait', 'sorry', 'actually', 'correction', 'scratch', 'oops'])
 
 const PIECE_ALIASES: Record<string, 'p' | 'n' | 'b' | 'r' | 'q' | 'k'> = {
   pawn: 'p',
@@ -127,6 +142,52 @@ export function normalizeChessSpeech(raw: string): string {
     .replace(/\s+/g, ' ')
     .trim()
 
+  // 1. Strip hesitation fillers BEFORE merging file+rank pairs ("f uh 3" -> "f 3" -> "f3")
+  let preTokens = s.split(' ').filter(t => t && !HESITATION_FILLERS.has(t))
+
+  // 2. Collapse consecutive duplicate tokens ("knight knight" -> "knight", "f f 3" -> "f 3")
+  const deduped: string[] = []
+  for (const tok of preTokens) {
+    if (deduped.length > 0 && deduped[deduped.length - 1] === tok) continue
+    deduped.push(tok)
+  }
+
+  // 3. Collapse single-letter stutter prefixes before matching piece words ("q queen" -> "queen")
+  const destuttered: string[] = []
+  for (let i = 0; i < deduped.length; i++) {
+    const cur = deduped[i]
+    const next = deduped[i + 1]
+    if (cur.length === 1 && next && STUTTER_PIECE_PREFIX[cur] === next) {
+      continue
+    }
+    destuttered.push(cur)
+  }
+
+  // 4. Resolve mid-sentence self-corrections ("i mean", "no", "wait", "sorry", "actually")
+  //    - If tail has a piece ("knight no bishop to c4"), drop everything before correction word
+  //    - If tail only has a destination ("queen to e3 no wait f3"), keep the piece + corrected tail
+  const collapsed = destuttered.join(' ').replace(/\bi\s+mean\b/g, 'correction')
+  const corrTokens = collapsed.split(' ').filter(Boolean)
+  let lastCorrIdx = -1
+  for (let i = 0; i < corrTokens.length; i++) {
+    if (CORRECTION_WORDS.has(corrTokens[i])) lastCorrIdx = i
+  }
+  if (lastCorrIdx !== -1 && lastCorrIdx < corrTokens.length - 1) {
+    const head = corrTokens.slice(0, lastCorrIdx).filter(w => !CORRECTION_WORDS.has(w))
+    const tail = corrTokens.slice(lastCorrIdx + 1).filter(w => !CORRECTION_WORDS.has(w))
+    const tailHasPiece = tail.some(w => Boolean(PIECE_ALIASES[w]))
+    if (tailHasPiece || tail.length === 0) {
+      preTokens = tail
+    } else {
+      const rememberedPiece = head.find(w => Boolean(PIECE_ALIASES[w]))
+      preTokens = rememberedPiece ? [rememberedPiece, ...tail] : tail
+    }
+  } else {
+    preTokens = corrTokens
+  }
+
+  s = preTokens.join(' ').trim()
+
   // Whole-phrase acoustic squishes common on phone mics
   const phraseReplacements: Array<[RegExp, string]> = [
     [/\bto\s+every\b/g, 'to f3'],
@@ -174,7 +235,6 @@ export function normalizeChessSpeech(raw: string): string {
     const f = FILE_ALIASES[cur]
     const r = next ? RANK_ALIASES[next] : undefined
     if (f && r) {
-      // Allow "of 3", "have 3", "if 3", "the 4", "hey 4", "see 3", "be 4" when immediately followed by a rank 1-8!
       out.push(`${f}${r}`)
       i += 1
       continue
@@ -190,7 +250,14 @@ export function normalizeChessSpeech(raw: string): string {
     out.push(cur)
   }
 
-  return out.join(' ')
+  // Final pass: collapse repeated adjacent squares ("e2 e2 to e4" -> "e2 to e4")
+  const finalOut: string[] = []
+  for (const t of out) {
+    if (finalOut.length > 0 && finalOut[finalOut.length - 1] === t) continue
+    finalOut.push(t)
+  }
+
+  return finalOut.join(' ')
 }
 
 function pickPromotion(group: Move[], promoPiece?: 'q' | 'r' | 'b' | 'n'): Move {
@@ -247,6 +314,10 @@ export function parseVoiceChessCommand(
     if (wakeMatch) norm = wakeMatch[1].trim()
   } else {
     norm = norm.replace(/^(?:move|play|chess|command)\s+/, '').trim()
+  }
+
+  if (/\b(cancel|never\s*mind|abort|stop\s+move)\b/.test(norm) && !/\bcastle\b/.test(norm)) {
+    return { kind: 'cancel', spoken }
   }
 
   const legalMoves = chess.moves({ verbose: true })
@@ -505,6 +576,52 @@ export function parseVoiceChessAlternatives(
   return parseVoiceChessCommand(chess, clean[0], options)
 }
 
+/**
+ * Stage-1 partial voice preview for slow speakers & stutters:
+ * As soon as a player says "Queen…" or "e2…", returns a crisp label and the piece square
+ * so the board lifts & highlights legal destinations while waiting patiently for the target.
+ */
+export function extractVoicePreview(
+  chess: Chess,
+  rawTranscript: string,
+): { label: string; highlightSq: Square | null } | null {
+  const norm = normalizeChessSpeech(rawTranscript)
+  if (!norm) return null
+  const turn = chess.turn()
+
+  const validSquares = Array.from(norm.matchAll(/\b([a-h][1-8])\b/g)).map(m => m[1] as Square)
+  if (validSquares.length === 1) {
+    const sq = validSquares[0]
+    const p = chess.get(sq)
+    if (p && p.color === turn) {
+      return { label: `${PIECE_LABEL[p.type]} ${sq} → …`, highlightSq: sq }
+    }
+  }
+
+  const tokens = norm.split(' ').filter(w => w && !FILLER_WORDS.has(w))
+  for (const t of tokens) {
+    const pieceType = PIECE_ALIASES[t]
+    if (!pieceType) continue
+    const matchingSqs: Square[] = []
+    const board = chess.board()
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 8; c++) {
+        const cell = board[r][c]
+        if (cell && cell.color === turn && cell.type === pieceType) {
+          matchingSqs.push(`${'abcdefgh'[c]}${8 - r}` as Square)
+        }
+      }
+    }
+    if (matchingSqs.length === 1) {
+      return { label: `${PIECE_LABEL[pieceType]} → …`, highlightSq: matchingSqs[0] }
+    }
+    if (matchingSqs.length > 1) {
+      return { label: `${PIECE_LABEL[pieceType]} → …`, highlightSq: null }
+    }
+  }
+  return null
+}
+
 export function isSpeechRecognitionSupported(): boolean {
   if (typeof window === 'undefined') return false
   const w = window as any
@@ -513,6 +630,7 @@ export function isSpeechRecognitionSupported(): boolean {
 
 export function createSpeechRecognizer(options: {
   continuous: boolean
+  stitchRolling?: boolean
   lang?: VoiceAccent
   onResult: (alternatives: string[], isFinal: boolean) => void
   onEnd: () => void
@@ -535,6 +653,36 @@ export function createSpeechRecognizer(options: {
   rec.maxAlternatives = 5
 
   rec.onresult = (event: any) => {
+    if (options.continuous && options.stitchRolling) {
+      // Stitch ALL segments across pauses so slow speakers ("Queen..." [pause] "...to f3") form one command
+      const count = event.results.length
+      if (count === 0) return
+      let latestFinal = true
+      const combinedAlts: string[] = []
+      const maxAltIdx = 5
+      for (let a = 0; a < maxAltIdx; a++) {
+        const parts: string[] = []
+        let usedNonZero = false
+        for (let i = 0; i < count; i++) {
+          const res = event.results[i]
+          if (!res) continue
+          if (!res.isFinal) latestFinal = false
+          const pick = res[a] ?? res[0]
+          if (a > 0 && res[a]) usedNonZero = true
+          const t = String(pick?.transcript || '').trim()
+          if (t) parts.push(t)
+        }
+        const joined = parts.join(' ').trim()
+        if (joined && (a === 0 || usedNonZero) && !combinedAlts.includes(joined)) {
+          combinedAlts.push(joined)
+        }
+      }
+      if (combinedAlts.length > 0) {
+        options.onResult(combinedAlts, latestFinal)
+      }
+      return
+    }
+
     const idx = event.resultIndex ?? event.results.length - 1
     const res = event.results[idx]
     if (!res) return

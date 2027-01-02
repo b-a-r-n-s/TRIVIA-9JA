@@ -35,10 +35,10 @@ function getIceServers(): RTCIceServer[] {
 /**
  * Full-Duplex WebRTC Voice Session backed by Neon Postgres signaling + TURN relays.
  * - Multi-provider STUN + Metered OpenRelay TURN so mobile CGNAT/4G/5G passes audio reliably
- * - Pending ICE candidate queue flushed cleanly after setRemoteDescription
- * - Perfect-negotiation glare rollback + peer reconciliation + automatic ICE restart
- * - Gesture-unlocked AudioContext + remote audio autoplay recovery + speaking detection
- * - Truthful audio link status reporting
+ * - Strict hardware DSP constraints (AEC + NS + AGC + highpass) on raw mic track
+ * - Close-Range (<1m) Echo-Guard Mode: caps remote volume at 0.52 + half-duplex auto-gate (260ms hang)
+ * - Automatic feedback loop guard in standard mode ducks volume and notifies UI
+ * - Pending ICE queue, glare rollback, peer reconciliation, ICE restart, autoplay unlock
  */
 export class WebRtcVoiceSession {
   private roomId: string
@@ -59,6 +59,11 @@ export class WebRtcVoiceSession {
   private lastSignalId = 0
   private userMuted = false
   private commandPaused = false
+  private closeRangeMode = false
+  private echoGated = false
+  private lastRemoteVoiceAt = 0
+  private feedbackOverlapMs = 0
+  private duckUntilMs = 0
   private closed = false
   private currentPollMs = 500
   private unlockListenerAttached = false
@@ -71,25 +76,58 @@ export class WebRtcVoiceSession {
   private onP2pEvent?: (ev: P2pEvent) => void
   private onAudioBlocked?: (blocked: boolean) => void
   private onSpeakingPeers?: (peerIds: string[]) => void
+  private onEchoWarning?: (active: boolean) => void
 
   constructor(opts: {
     roomId: string
     selfId: string
+    closeRangeMode?: boolean
     onStatus: (status: VoiceStatus, note?: string) => void
     onPeers: (peers: VoicePeer[]) => void
     onMicLevel: (level: number) => void
     onP2pEvent?: (ev: P2pEvent) => void
     onAudioBlocked?: (blocked: boolean) => void
     onSpeakingPeers?: (peerIds: string[]) => void
+    onEchoWarning?: (active: boolean) => void
   }) {
     this.roomId = opts.roomId
     this.selfId = opts.selfId
+    this.closeRangeMode = Boolean(opts.closeRangeMode)
     this.onStatus = opts.onStatus
     this.onPeers = opts.onPeers
     this.onMicLevel = opts.onMicLevel
     this.onP2pEvent = opts.onP2pEvent
     this.onAudioBlocked = opts.onAudioBlocked
     this.onSpeakingPeers = opts.onSpeakingPeers
+    this.onEchoWarning = opts.onEchoWarning
+  }
+
+  getRoomId(): string {
+    return this.roomId
+  }
+
+  private getTargetRemoteVolume(): number {
+    if (this.closeRangeMode) return 0.52
+    if (Date.now() < this.duckUntilMs) return 0.55
+    return 0.92
+  }
+
+  private applyRemoteVolumes() {
+    const vol = this.getTargetRemoteVolume()
+    this.audioEls.forEach(el => {
+      el.volume = vol
+    })
+  }
+
+  setCloseRangeMode(enabled: boolean) {
+    this.closeRangeMode = enabled
+    if (!enabled) {
+      this.echoGated = false
+    } else {
+      this.onEchoWarning?.(false)
+    }
+    this.applyRemoteVolumes()
+    this.applyTrackMuteState()
   }
 
   private ensureAudioContext(): AudioContext | null {
@@ -126,18 +164,15 @@ export class WebRtcVoiceSession {
     }
   }
 
-  /**
-   * Resumes AudioContext and retries playback on every remote <audio> element.
-   * Call from a user tap if the browser blocked autoplay.
-   */
   async unlockAudio(): Promise<void> {
     this.ensureAudioContext()
     let anyBlocked = false
+    const vol = this.getTargetRemoteVolume()
     const entries = Array.from(this.audioEls.values())
     for (const el of entries) {
       try {
         el.muted = false
-        el.volume = 1
+        el.volume = vol
         await el.play()
       } catch {
         anyBlocked = true
@@ -163,7 +198,10 @@ export class WebRtcVoiceSession {
       }
     })
     if (connectedCount > 0) {
-      this.onStatus('connected', `Audio live · ${connectedCount} connected`)
+      this.onStatus(
+        'connected',
+        `${this.closeRangeMode ? '<1m Guard · ' : ''}Audio live (${connectedCount})`,
+      )
     } else if (reconnecting) {
       this.onStatus('connecting', 'Reconnecting audio…')
     } else {
@@ -195,7 +233,6 @@ export class WebRtcVoiceSession {
 
   async join(): Promise<void> {
     if (this.closed) return
-    // Unlock AudioContext immediately inside the click gesture
     this.ensureAudioContext()
 
     if (!navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection === 'undefined') {
@@ -207,10 +244,18 @@ export class WebRtcVoiceSession {
     try {
       this.localStream = await navigator.mediaDevices.getUserMedia({
         audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-          channelCount: 1,
+          echoCancellation: { ideal: true },
+          noiseSuppression: { ideal: true },
+          autoGainControl: { ideal: true },
+          channelCount: { ideal: 1 },
+          sampleRate: { ideal: 48000 },
+          ...({
+            googEchoCancellation: true,
+            googAutoGainControl: true,
+            googNoiseSuppression: true,
+            googHighpassFilter: true,
+            googTypingNoiseDetection: true,
+          } as any),
         },
         video: false,
       })
@@ -234,14 +279,12 @@ export class WebRtcVoiceSession {
       this.onPeers(peerList)
       this.reportLinkStatus()
 
-      // Initiate offers immediately for any existing peer where we are deterministic initiator
       for (const p of peerList) {
         if (p.user_id !== this.selfId && this.selfId < p.user_id) {
           void this.ensurePeer(p.user_id, true)
         }
       }
 
-      // Process any signals that arrived during join window (server returns pre-join delta)
       if (Array.isArray(joined.signals) && joined.signals.length > 0) {
         await this.processSignals(joined.signals)
       }
@@ -265,8 +308,11 @@ export class WebRtcVoiceSession {
       source.connect(analyser)
       const localData = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount))
 
+      const stepMs = 80
       this.meterTimer = window.setInterval(() => {
-        if (this.userMuted || this.commandPaused) {
+        const now = Date.now()
+        let localRms = 0
+        if (this.userMuted || this.commandPaused || this.echoGated) {
           this.onMicLevel(0)
         } else {
           analyser.getByteTimeDomainData(localData)
@@ -275,30 +321,64 @@ export class WebRtcVoiceSession {
             const v = (localData[i] - 128) / 128
             sum += v * v
           }
-          const rms = Math.sqrt(sum / localData.length)
-          this.onMicLevel(Math.min(1, rms * 5.5))
+          localRms = Math.sqrt(sum / localData.length)
+          this.onMicLevel(Math.min(1, localRms * 5.5))
         }
 
-        // Track remote speaking peers for live UI glow
+        // Measure remote speakers for UI glow + close-range (<1m) echo guard
+        let maxRemoteRms = 0
+        const speaking: string[] = []
+        this.remoteAnalysers.forEach(({ analyser: ra, data }, pid) => {
+          ra.getByteTimeDomainData(data)
+          let sum = 0
+          for (let i = 0; i < data.length; i++) {
+            const v = (data[i] - 128) / 128
+            sum += v * v
+          }
+          const rms = Math.sqrt(sum / data.length)
+          if (rms > maxRemoteRms) maxRemoteRms = rms
+          if (rms > 0.032) speaking.push(pid)
+        })
+
         if (this.onSpeakingPeers) {
-          const speaking: string[] = []
-          this.remoteAnalysers.forEach(({ analyser: ra, data }, pid) => {
-            ra.getByteTimeDomainData(data)
-            let sum = 0
-            for (let i = 0; i < data.length; i++) {
-              const v = (data[i] - 128) / 128
-              sum += v * v
-            }
-            const rms = Math.sqrt(sum / data.length)
-            if (rms > 0.035) speaking.push(pid)
-          })
           const key = speaking.sort().join(',')
           if (key !== this.lastSpeakingKey) {
             this.lastSpeakingKey = key
             this.onSpeakingPeers(speaking)
           }
         }
-      }, 100)
+
+        if (this.closeRangeMode) {
+          // Half-duplex smart auto-gate: mutes outbound mic while remote speaker plays (260ms hang)
+          if (maxRemoteRms > 0.025) {
+            this.lastRemoteVoiceAt = now
+            if (!this.echoGated) {
+              this.echoGated = true
+              this.applyTrackMuteState()
+            }
+          } else if (this.echoGated && now - this.lastRemoteVoiceAt > 260) {
+            this.echoGated = false
+            this.applyTrackMuteState()
+          }
+        } else {
+          // Automatic feedback loop guard in standard full-duplex mode
+          if (localRms > 0.14 && maxRemoteRms > 0.12) {
+            this.feedbackOverlapMs += stepMs
+            if (this.feedbackOverlapMs >= 550) {
+              this.duckUntilMs = now + 2500
+              this.applyRemoteVolumes()
+              this.onEchoWarning?.(true)
+              this.feedbackOverlapMs = 0
+            }
+          } else {
+            this.feedbackOverlapMs = Math.max(0, this.feedbackOverlapMs - stepMs)
+          }
+          if (this.duckUntilMs > 0 && now >= this.duckUntilMs) {
+            this.duckUntilMs = 0
+            this.applyRemoteVolumes()
+          }
+        }
+      }, stepMs)
     } catch {}
   }
 
@@ -319,7 +399,7 @@ export class WebRtcVoiceSession {
 
   private applyTrackMuteState() {
     if (!this.localStream) return
-    const enabled = !this.userMuted && !this.commandPaused
+    const enabled = !this.userMuted && !this.commandPaused && !this.echoGated
     for (const track of this.localStream.getAudioTracks()) {
       track.enabled = enabled
     }
@@ -331,10 +411,6 @@ export class WebRtcVoiceSession {
     void api.rtcAction(this.roomId, { action: 'mute', muted }).catch(() => {})
   }
 
-  /**
-   * Temporarily pauses outbound voice track while mobile SpeechRecognition captures a chess move,
-   * preventing OS audio session fights on Android/iOS, then instantly resumes full-duplex chat.
-   */
   pauseMicForVoiceCommand(paused: boolean) {
     this.commandPaused = paused
     this.applyTrackMuteState()
@@ -424,7 +500,7 @@ export class WebRtcVoiceSession {
         audio = document.createElement('audio')
         audio.autoplay = true
         audio.muted = false
-        audio.volume = 1
+        audio.volume = this.getTargetRemoteVolume()
         audio.setAttribute('playsinline', '')
         audio.setAttribute('autoplay', '')
         ;(audio as any).playsInline = true
@@ -433,6 +509,7 @@ export class WebRtcVoiceSession {
         this.audioEls.set(peerId, audio)
       }
       audio.srcObject = stream
+      audio.volume = this.getTargetRemoteVolume()
       this.attachRemoteAnalyser(peerId, stream)
       void audio
         .play()
@@ -501,7 +578,6 @@ export class WebRtcVoiceSession {
     for (const sig of signals) {
       if (sig.kind === 'join') {
         if (sig.sender_id !== this.selfId) {
-          // If the peer rejoined, reset any stale connection before initiating/awaiting offer
           const existing = this.peers.get(sig.sender_id)
           if (existing && (existing.iceConnectionState === 'failed' || existing.iceConnectionState === 'disconnected')) {
             this.closePeer(sig.sender_id)
@@ -515,10 +591,7 @@ export class WebRtcVoiceSession {
         const polite = this.selfId > sig.sender_id
         try {
           if (pc.signalingState !== 'stable') {
-            if (!polite) {
-              // Impolite peer ignores colliding offer
-              continue
-            }
+            if (!polite) continue
             await pc.setLocalDescription({ type: 'rollback' })
           }
           await pc.setRemoteDescription(new RTCSessionDescription(sig.payload.sdp))
@@ -565,13 +638,11 @@ export class WebRtcVoiceSession {
       this.knownPeers = res.voice_peers
       this.onPeers(res.voice_peers)
 
-      // Prune peers who left
       const activeIds = new Set(res.voice_peers.map(p => p.user_id))
       for (const peerId of Array.from(this.peers.keys())) {
         if (!activeIds.has(peerId)) this.closePeer(peerId)
       }
 
-      // Reconcile any active peer we haven't connected to yet (recovers from dropped join signals)
       for (const p of res.voice_peers) {
         if (p.user_id === this.selfId) continue
         const existing = this.peers.get(p.user_id)
@@ -665,8 +736,6 @@ export class WebRtcVoiceSession {
   }
 }
 
-// Lightweight global bridge so ChessBoard can pause outbound WebRTC mic briefly during mobile voice commands
-// and receive instant P2P move pings!
 let activeVoiceSession: WebRtcVoiceSession | null = null
 const p2pListeners = new Set<(ev: P2pEvent) => void>()
 

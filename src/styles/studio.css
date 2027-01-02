@@ -3798,3 +3798,255 @@ textarea:focus-visible {
     font-size: 21px;
   }
 }
+
+/* ==================== LOUNGE CHANNELS, PRIVATE ROOM, ECHO GUARD & MATCH CHAT ==================== */
+.lounge-channel-strip {
+  display: flex;
+  gap: 6px;
+  padding: 10px 14px 2px;
+  overflow-x: auto;
+}
+
+.lounge-channel-pill {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.lounge-channel-pill.active {
+  border-color: var(--emerald);
+  background: rgba(16, 185, 129, 0.16);
+  color: var(--emerald-hi);
+}
+
+.private-code-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--brass);
+  background: rgba(217, 167, 76, 0.14);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--brass-hi);
+}
+
+.echo-guard-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 7px;
+}
+
+.echo-guard-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.echo-guard-pill.active {
+  border-color: var(--emerald);
+  background: rgba(16, 185, 129, 0.16);
+  color: var(--emerald-hi);
+}
+
+.echo-warn-hint {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #fbbf24;
+}
+
+/* Desktop right rail Moves | Opponent Chat switch */
+.rail-seg-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: var(--dock-bg);
+}
+
+.rail-seg-tab {
+  position: relative;
+  height: 30px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.rail-seg-tab.active {
+  background: var(--surface-solid);
+  color: var(--ink);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+}
+
+.rail-voice-pip {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--emerald-hi);
+}
+
+.rail-unread-pill {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 800;
+  display: inline-grid;
+  place-items: center;
+}
+
+/* Dedicated non-disruptive MatchCommPanel */
+.match-comm-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-height: 0;
+}
+
+.match-comm-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.match-comm-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.match-voice-strip {
+  padding: 7px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+}
+
+.match-voice-strip.live {
+  border-color: rgba(16, 185, 129, 0.5);
+  background: rgba(16, 185, 129, 0.08);
+}
+
+.match-comm-messages {
+  max-height: 150px;
+  min-height: 72px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 2px;
+}
+
+.match-comm-composer {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Non-blocking mobile bottom Opponent Chat dock (board stays 100% playable above!) */
+.match-chat-dock {
+  display: none;
+}
+
+@media (max-width: 980px) {
+  .match-chat-dock {
+    display: block;
+    position: fixed;
+    left: 10px;
+    right: 10px;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    max-height: 42svh;
+    overflow-y: auto;
+    z-index: 48;
+    padding: 10px 12px;
+    border-radius: 16px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface-solid);
+    box-shadow: var(--glass-shadow);
+  }
+}
+
+/* Random Match Radar Card */
+.matchmaking-radar-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.radar-pulse-wrap {
+  position: relative;
+  width: 68px;
+  height: 68px;
+  margin: 0 auto 14px;
+  display: grid;
+  place-items: center;
+}
+
+.radar-core {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--emerald-hi);
+  box-shadow: 0 0 16px rgba(16, 185, 129, 0.8);
+}
+
+.radar-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid rgba(16, 185, 129, 0.65);
+  animation: radarPulse 2.1s ease-out infinite;
+}
+
+.radar-ring.r2 {
+  animation-delay: 1.05s;
+}
+
+@keyframes radarPulse {
+  0% {
+    transform: scale(0.32);
+    opacity: 0.95;
+  }
+  100% {
+    transform: scale(1.18);
+    opacity: 0;
+  }
+}

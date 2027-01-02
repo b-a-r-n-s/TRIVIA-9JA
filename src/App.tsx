@@ -103,7 +103,8 @@ export default function App() {
 
   const [showProfile, setShowProfile] = useState(false)
   const [showComm, setShowComm] = useState(false)
-  const [commRoom, setCommRoom] = useState<ActiveCommRoom | null>(null)
+  const [privateRoomCode, setPrivateRoomCode] = useState<string | null>(null)
+  const [, setCommRoom] = useState<ActiveCommRoom | null>(null)
   const [unreadComm, setUnreadComm] = useState(0)
   const [voiceLive, setVoiceLive] = useState(false)
   const [authModal, setAuthModal] = useState<'register' | 'login' | null>(null)
@@ -150,6 +151,7 @@ export default function App() {
     const params = new URLSearchParams(window.location.search)
     const chessCode = params.get('chess')
     const triviaCode = params.get('trivia')
+    const roomCode = params.get('room')
     const baseHome = makeNavState({ section: 'arena' })
     window.history.replaceState(baseHome, '', window.location.pathname)
 
@@ -164,6 +166,12 @@ export default function App() {
       const next = makeNavState({ section: 'trivia', triviaView: tv })
       setSection('trivia')
       setTriviaView(tv)
+      window.history.pushState(next, '')
+      navRef.current = next
+    } else if (roomCode) {
+      const next = makeNavState({ section: 'arena', showComm: true })
+      setPrivateRoomCode(roomCode.replace(/[^a-zA-Z0-9]/g, '').toUpperCase())
+      setShowComm(true)
       window.history.pushState(next, '')
       navRef.current = next
     }
@@ -648,10 +656,11 @@ export default function App() {
         </div>
       )}
 
-      {/* Core App-Wide Text & Full-Duplex Voice Chat Hub */}
+      {/* Core App-Wide Lounge & Private Voice/Text Room Drawer */}
       <CommHub
         session={session}
-        contextRoom={commRoom}
+        initialPrivateCode={privateRoomCode}
+        onClearInitialPrivateCode={() => setPrivateRoomCode(null)}
         open={showComm}
         onClose={closeComm}
         onUnreadChange={setUnreadComm}

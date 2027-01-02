@@ -424,7 +424,11 @@ export async function handleApiRequest(req: IncomingMessage, res: ServerResponse
 
     if (pathname === '/api/chess/quick-match' && method === 'POST') {
       const body = await readJsonBody(req)
-      return sendJson(res, 200, await chess.quickMatchChess(session, body.time_control))
+      return sendJson(
+        res,
+        200,
+        await chess.quickMatchChess(session, body.time_control, Boolean(body.any_speed)),
+      )
     }
 
     if (pathname === '/api/chess/challenge' && method === 'POST') {

@@ -220,7 +220,7 @@ export function ProfileModal({
                 setTab('overview')
               }}
             >
-              Overview
+              Profile
             </button>
             <button
               type="button"
@@ -229,7 +229,7 @@ export function ProfileModal({
               className={`profile-seg-tab ${tab === 'edit' ? 'active' : ''}`}
               onClick={enterEdit}
             >
-              Edit Profile
+              Edit
             </button>
           </div>
 
@@ -239,8 +239,8 @@ export function ProfileModal({
               {session.user.is_guest && (
                 <div className="profile-claim-banner">
                   <div>
-                    <strong>Save your identity</strong>
-                    <p>Keep your ELO, coins, and custom handle synced across every device.</p>
+                    <strong>Keep your progress</strong>
+                    <p>Sync your ELO, coins, and custom handle across devices.</p>
                   </div>
                   <div className="profile-claim-actions">
                     <button
@@ -248,14 +248,14 @@ export function ProfileModal({
                       className="btn btn-primary btn-sm"
                       onClick={() => onOpenAuth('register')}
                     >
-                      <UserPlus size={14} /> Create Account
+                      <UserPlus size={14} /> Sign Up
                     </button>
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm"
                       onClick={() => onOpenAuth('login')}
                     >
-                      Sign In
+                      Log In
                     </button>
                   </div>
                 </div>
@@ -353,7 +353,7 @@ export function ProfileModal({
                     className="btn btn-secondary btn-sm"
                     onClick={() => fileRef.current?.click()}
                   >
-                    <Upload size={13} /> Upload Photo
+                    <Upload size={13} /> Change Photo
                   </button>
                   <input
                     ref={fileRef}
@@ -444,7 +444,7 @@ export function ProfileModal({
                   Cancel
                 </button>
                 <button type="submit" className="btn btn-primary" disabled={saving}>
-                  {saving ? 'Saving…' : 'Save Changes'}
+                  {saving ? 'Saving…' : 'Save'}
                 </button>
               </div>
             </form>

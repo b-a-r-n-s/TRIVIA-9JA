@@ -295,8 +295,13 @@ export async function getChessLobby(session: SessionBundle) {
   }
 }
 
-export async function quickMatchChess(session: SessionBundle, timeControlInput?: string) {
+export async function quickMatchChess(
+  session: SessionBundle,
+  timeControlInput?: string,
+  anySpeed = false,
+) {
   const { timeControl, initial, increment } = parseTimeControl(timeControlInput)
+  const myElo = Number(session.progress?.chess_elo ?? 1200)
 
   const gameId = await withTransaction(async client => {
     // 1. Check if caller already has an active game
@@ -315,17 +320,32 @@ export async function quickMatchChess(session: SessionBundle, timeControlInput?:
       [session.user.id],
     )
 
-    // 3. Look for another waiting player seeking the same time control
-    const match = await client.query(
-      `SELECT * FROM chess_games
-       WHERE status = 'waiting' AND mode = 'online' AND invited_user_id IS NULL
-         AND time_control = $1
-         AND COALESCE(white_id, black_id) <> $2
-       ORDER BY created_at ASC
+    // 3. Look for closest-ELO waiting player seeking the same time control
+    let match = await client.query(
+      `SELECT g.* FROM chess_games g
+       LEFT JOIN player_progress pr ON pr.user_id = COALESCE(g.white_id, g.black_id)
+       WHERE g.status = 'waiting' AND g.mode = 'online' AND g.invited_user_id IS NULL
+         AND g.time_control = $1
+         AND COALESCE(g.white_id, g.black_id) <> $2
+       ORDER BY ABS(COALESCE(pr.chess_elo, 1200) - $3) ASC, g.created_at ASC
        LIMIT 1
-       FOR UPDATE SKIP LOCKED`,
-      [timeControl, session.user.id],
+       FOR UPDATE OF g SKIP LOCKED`,
+      [timeControl, session.user.id, myElo],
     )
+
+    // 3b. Optional "Match Any Speed" fallback matches any open random seek regardless of time control
+    if (!match.rows[0] && anySpeed) {
+      match = await client.query(
+        `SELECT g.* FROM chess_games g
+         LEFT JOIN player_progress pr ON pr.user_id = COALESCE(g.white_id, g.black_id)
+         WHERE g.status = 'waiting' AND g.mode = 'online' AND g.invited_user_id IS NULL
+           AND COALESCE(g.white_id, g.black_id) <> $1
+         ORDER BY ABS(COALESCE(pr.chess_elo, 1200) - $2) ASC, g.created_at ASC
+         LIMIT 1
+         FOR UPDATE OF g SKIP LOCKED`,
+        [session.user.id, myElo],
+      )
+    }
 
     if (match.rows[0]) {
       const g = match.rows[0]
